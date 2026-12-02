@@ -1,0 +1,15 @@
+idf_component_register(
+    SRCS
+        "src/app_home_clock.c"
+        "src/app_selftest.c"
+        "src/app_web_portal.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        ui_engine
+        bsp
+        sticker_core
+        lan_portal
+        esp_psram
+        esp_timer
+)

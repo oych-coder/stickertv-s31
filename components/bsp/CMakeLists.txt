@@ -1,0 +1,18 @@
+idf_component_register(
+    SRCS
+        "src/bsp_board.c"
+        "src/bsp_input.c"
+        "src/bsp_power.c"
+        "src/bsp_sdcard.c"
+        "src/bsp_audio.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        esp_driver_gpio
+        esp_driver_ledc
+        esp_driver_spi
+        esp_driver_sdmmc
+        esp_adc
+        fatfs
+        sdmmc
+)

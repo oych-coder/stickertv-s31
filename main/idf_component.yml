@@ -1,0 +1,6 @@
+dependencies:
+  idf:
+    version: ">=6.1.0"
+  espressif/mdns: "^1.8.0"
+  espressif/esp_audio_codec: "^2.0.0"
+  # espressif/esp-sr: "^2.6.0"  # Enable when entering Gate 2 hardware AEC + WakeNet/MultiNet validation

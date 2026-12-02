@@ -1,0 +1,38 @@
+menu "StickerTV-S31 Hardware Target"
+
+    choice STICKERTV_TARGET
+        prompt "Select hardware target board"
+        default STICKERTV_TARGET_S31_COREBOARD
+        help
+            Select the ESP32-S31 target hardware configuration.
+            Differences are strictly isolated inside components/bsp/.
+
+        config STICKERTV_TARGET_S31_COREBOARD
+            bool "ESP32-S31-Function-CoreBoard-1 (Official DevKit)"
+            help
+                Official ESP32-S31-Function-CoreBoard-1 (WROOM-3, 16MB Flash + 16MB PSRAM).
+                J2 header routing avoiding GbE PHY (GPIO5~19).
+
+        config STICKERTV_TARGET_S31_MINITOO_V1
+            bool "MiniToo V1 Production 4-layer PCB (ESP32-S31NRV16)"
+            help
+                Production 48x64mm 4-layer PCB for Divoom MiniToo shell using ESP32-S31NRV16.
+    endchoice
+
+    choice STICKERTV_AUDIO_CODEC
+        prompt "Select audio codec configuration"
+        default STICKERTV_AUDIO_CODEC_ES8311 if STICKERTV_TARGET_S31_COREBOARD
+        default STICKERTV_AUDIO_CODEC_ES8388
+        help
+            Select ES8311 (onboard CoreBoard-1 for Gate 1 BT audio) or
+            ES8388 (dual-differential hardware AEC for Gate 2 & production).
+
+        config STICKERTV_AUDIO_CODEC_ES8311
+            bool "Onboard ES8311 + NS4150B (CoreBoard-1 Gate 1)"
+            depends on STICKERTV_TARGET_S31_COREBOARD
+
+        config STICKERTV_AUDIO_CODEC_ES8388
+            bool "External / Production ES8388 Dual-Diff AEC (Gate 2)"
+    endchoice
+
+endmenu

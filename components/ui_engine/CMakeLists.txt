@@ -1,0 +1,19 @@
+idf_component_register(
+    SRCS
+        "src/disp_drv.c"
+        "src/gfx_2d.c"
+        "src/pixel_font.c"
+        "src/scene_mgr.c"
+    INCLUDE_DIRS
+        "include"
+    EMBED_FILES
+        "assets/fallback_font_12.bin"
+        "assets/fallback_font_16.bin"
+    REQUIRES
+        bsp
+        esp_lcd
+        esp_driver_spi
+        esp_driver_gpio
+        esp_timer
+        esp_psram
+)
