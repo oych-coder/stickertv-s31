@@ -30,6 +30,7 @@
 - **关键坑点记录（Notes）**：
   - Windows `wsl.exe -- sh -c 'pidf="$1"; ...'` 会剥离引号并吞掉 `$1`；改用 `wsl.exe -- python3 -c ...`（无引号空格冲突）+ `os.execvp()` 写入 pidfile，保证 `SubprocessSerialTransport.close()` 彻底终止 Linux 侧 `esp-emu`。
   - `esp-emu --gdb 3333` 为单次 accept 调试桩且仅支持软件断点（`break`）；连接前不可先做端口 TCP 探测，否则会消耗监听连接。
+  - **Web 图形调试面板用法**：`python tools/cache/esp-emu-wasm/www/serve.py 8080` 后手动打开 `http://127.0.0.1:8080`，选 `ESP32-S31` 并拖入 `build/merged-binary.bin` 点 Run（详见 [stickertv-debug-triage/SKILL.md](./.agents/skills/stickertv-debug-triage/SKILL.md)）。官方 `serve.py` 原写死 `directory='.'`，在仓库根目录启动会只看到根目录文件而非 ESP-EMU 页面；本地缓存副本已改为锚定自身 `www/` 目录 + `ThreadingHTTPServer`（缓存目录不入库，重装需重打补丁）。
 - **验证结果（Verified）**：
   - Windows `riscv32-esp-elf-gdb` 直连 `127.0.0.1:3333`：`info registers pc sp`、`info threads`（识别双核 `CPU#0`/`CPU#1`）、`break app_main` + `continue` + `bt 5`（源码级栈回溯到 `main/app_main.c:345`）全部 PASS。
   - `python tools/hil_smoke.py --dry-run`（5/5 PASS）、`python tools/hil_smoke.py --emu --emu-backend wsl --idle-secs 5 --stress-modes 5`（**PASS**，`delta=0 B`，退出后 `pgrep esp-emu` 零残留）、`python tools/hil_smoke.py --emu --idle-secs 2 --stress-modes 2`（自动选中 `wsl` **PASS**）以及 `python tools/pre_check.py --check-size`（0 违规，DIRAM/Flash `delta=+0 B`）全部通过。

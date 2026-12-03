@@ -46,6 +46,14 @@ description: >-
    riscv32-esp-elf-gdb build/StickerTV-S31.elf -ex "target remote 127.0.0.1:3333" -ex "break app_main" -ex "continue"
    ```
    *(注：探测或抢占连接会消耗单次 GDB stub accept，勿先做端口探测再连 GDB；断点请使用软件断点 `break` 而非 `hbreak`。)*
+3. **图形化 Web 调试面板（串口终端 / 双核 PC / 寄存器 / GPIO / 内存 Hex）**：官方 `esp-emu` WASM 前端已缓存在 `tools/cache/esp-emu-wasm/www/`（该目录被 `.gitignore` 忽略，缺失时先执行 `node tools/esp_emu_wasm.mjs --install-hint` 按提示重新下载）：
+   ```powershell
+   # 1) 在仓库根目录启动本地静态服务（保持该终端不关闭；终端会打印 Serving ...\www on http://127.0.0.1:8080）
+   python tools/cache/esp-emu-wasm/www/serve.py 8080
+   # 2) 手动用浏览器打开 http://127.0.0.1:8080（脚本只是 HTTP 服务，不会自动弹浏览器）
+   #    芯片选 ESP32-S31 → 拖入 build/merged-binary.bin → 点击 Run；Ctrl+C 停止服务
+   ```
+   *(注：官方原版 `serve.py` 写死 `directory='.'`，只能在 `www/` 内启动；本地已改为自动锚定脚本所在 `www/` 目录并使用 `ThreadingHTTPServer` + `flush=True`，因位于缓存目录不入库，重新解压官方包后需重打此补丁，或直接 `cd tools/cache/esp-emu-wasm/www; python serve.py 8080`。页面中 Wi-Fi SSID/Password 须在加载固件前设置；联网需另装 `esp-emu-relay`。)*
 
 ## L3：闭源 `.a` 静态库黑盒破译层
 1. **L3a（零额外工具，默认优先）**：用工具链自带符号与反汇编定位崩溃上下文（区分应用层传入空指针/越界/ISR 阻塞误用 vs SDK 内部缺陷）：
