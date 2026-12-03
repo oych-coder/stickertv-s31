@@ -9,15 +9,34 @@
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`Phase 0.2` 无板卡前置全量验证（9/9）已通过 ✅，待补齐本地 `.vscode/` 配置并接 CoreBoard-1 真机首刷（见 [STEP.md](./STEP.md)） |
-| **最新基线 Commit** | `258e8ae`（`docs: consolidate root markdown docs into SSOT layout and add DEVLOG`） |
+| **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`esp-emu` v1.3.0 L1 SIL 虚拟在环流水线已接入并通过验证 ✅；`Phase 0.2` 待接 CoreBoard-1 真机首刷（见 [STEP.md](./STEP.md)） |
+| **最新基线 Commit** | `feat(tools): integrate esp-emulator v1.3.0 SIL runner into hil_smoke`（基于 `258e8ae`） |
 | **工具链与目标** | `ESP-IDF v6.1.1` / `esp32s31`（CoreBoard-1 默认开启板载 ES8311 + BOOT 键 + RGB LED） |
 | **固件体积基线** | `total_size = 1,449,502 B`（`Flash used = 1,244,566 B`），`DIRAM used = 251,736 B / free = 252,008 B`（见 [tools/size_baseline.json](./tools/size_baseline.json)） |
+| **SIL 虚拟实测基线** | `esp-emu` v1.3.0 WASM：`Flash=16 MB`, `PSRAM=16 MB (16,772,528 B free)`；空闲 `sram_free=254,151 B / sram_min=185,208 B`；5 轮模式切换 `delta=0 B`；SoftAP 开启时 `sram_min=107,396 B` |
 | **真机实测基线** | 待真机首刷实测（将在 `Phase 0.2` 完成后填入本表与 `STEP.md`） |
 
 ---
 
 ## 历史变更与架构决策记录（倒序）
+
+### `[2026-12-03] 接入 esp-emulator (v1.3.0) 构建 L1 虚拟在环（SIL）流水线`
+
+- **背景（Why）**：此前项目仅有 `sim_pc`（L0 应用层 Windows 原生模拟）与 CoreBoard-1（L2 真机 HIL）两层，导致启动链、16 MB 分区表、250 MHz PSRAM 初始化、双核 FreeRTOS 调度及模式切换 SRAM 泄漏必须等真机才能验证。引入官方 `espressif/esp-emulator`（`esp-emu` v1.3.0，原生支持 `esp32s31` RV32IMAFC ×2 与 PIE 指令集）可将系统级软件回归与 Crash 取证前移至无硬件阶段。
+- **核心变更（What）**：
+  - 新增 [tools/esp_emu_wasm.mjs](./tools/esp_emu_wasm.mjs)：零第三方 npm 依赖的 Node.js ESM 无头运行器，直接加载 `tools/cache/esp-emu-wasm/www/pkg/{esp_emu.js,esp_emu_bg.wasm}`（位于 `.gitignore` 忽略目录），支持 `--chip esp32s31`、`--firmware`、`--elf`（符号化 `fault_report()`）、`--sd`、`--timeout`、`--exit-on` 及无缓冲 `fs.writeSync(1, ...)` 实时 UART0 透传。
+  - 更新 [tools/hil_smoke.py](./tools/hil_smoke.py)：新增 `SubprocessSerialTransport`、`ensure_merged_firmware()`（按 `build/flasher_args.json` 合并 16 MB 镜像）与 `--emu` / `--emu-backend {auto,native,wasm}` / `--boot-timeout` 参数；新增 `boot_banner` 校验并将 `--dry-run` 扩展至 5 组自测。
+  - 升级 [AGENTS.md](./AGENTS.md)（L0 `sim_pc` → L1 `esp-emu` SIL → L2 真机 HIL 三层验证）、[.agents/skills/stickertv-debug-triage/SKILL.md](./.agents/skills/stickertv-debug-triage/SKILL.md)（补充 SIL 符号化崩溃捕获与原生 `esp-emu --gdb` 通道）与 [PLAN.md](./PLAN.md)。
+- **关键架构取舍与否决项（Decisions / Rejected）**：
+  - **Windows 运行后端选型**：`esp-emulator` v1.3.0 仅发布 Linux/macOS 原生二进制，且本机未装 WSL/Docker/Cargo，但具备 Node.js `v22.14.0`；因此在 Windows 采用 Node.js + 官方 `wasm` 包零依赖跑通 `esp-emu` 核心，同时 `hil_smoke.py --emu` 保留 `--emu-backend auto` 以在 Linux/macOS/CI 无缝切换原生 `esp-emu` CLI（启用 `--gdb` / `--trace` / `--i2s-wav`）。
+  - **零固件侵入原则**：未对 `main/` 或 `components/` 做任何模拟器兼容魔改（`pre_check.py --check-size` 验证 DIRAM/Flash 增量 `+0 B`）。
+- **实测指标（Verified SIL Metrics）**：
+  - `python tools/hil_smoke.py --dry-run`：5/5 合成自测 PASS。
+  - `python tools/hil_smoke.py --emu --idle-secs 5 --stress-modes 5 --log-file build/sil_phase0.log --json-report build/sil_phase0.json`：**ALL PASS**（识别 `16 MB Flash` + `16 MB PSRAM`；`sram_free = 254,151 B`, `sram_min = 185,208 B`；5 轮 `bt/story/voice/wifi/idle` 切换 `delta = 0 B`, `post_min = 185,024 B`；5s 静置零幽灵按键/Panic）。
+  - `python tools/hil_smoke.py --emu --idle-secs 0 --skip-io-check --web-selftest`：成功拉起 `esp_wifi` SoftAP（`192.168.4.1`，此时 `sram_min = 107,396 B`）并跑通 HTTP E2E 回环，其中 `1/7 GET /`、`2/7 /api/status`、`7/7 /api/ota(bad magic)` PASS，而 `3~6/7` 因未挂载虚拟 SD 卡按预期返回 `500 no sdcard`（可后续配合 `--sd` 镜像扩展覆盖）。
+  - `python tools/pre_check.py --check-size`：40 文件 0 违规，DIRAM/Flash `delta = +0 B`。
+
+---
 
 ### `[2026-12-03] VS Code UI 插件（编译/调试/烧录）环境核查与无板卡前置全量验证`
 

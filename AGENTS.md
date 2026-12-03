@@ -84,10 +84,11 @@ StickerTV_S31/
 
 ---
 
-## 5. 双轨验证工作流
+## 5. 三层验证工作流（L0 `sim_pc` → L1 `esp-emu` SIL → L2 真机 HIL）
 
-- **UI 与核心离线玩法**：优先在 `sim_pc/`（PC 端 SDL2 模拟器）60fps 闭环验证，要求 **6 键 + 摇杆 100% 独立可玩**。
-- **蓝牙推歌歌词、硬件 ASRC、ES8388 AEC 与真机外设**：在 `ESP32-S31-Function-CoreBoard-1` 上按 **闸口 1（板载 ES8311 跑 A2DP/AVRCP）→ 闸口 2（外接 ES8388 跑硬件 AEC + 模式切换压测）** 推进。
+- **L0 UI 与核心离线玩法（`sim_pc`）**：在 `sim_pc/`（PC 端 SDL2 模拟器）60fps 闭环验证，要求 **6 键 + 摇杆 100% 独立可玩**，支持无头截图回归。
+- **L1 固件系统级虚拟在环（`esp-emu` SIL）**：通过 `python tools/hil_smoke.py --emu` 运行原生编译的 `build/merged-binary.bin`（`esp32s31` Mask ROM → Bootloader → 16MB Flash/PSRAM → 双核调度），零硬件抢占完成启动自检、任务/内存水位趋势、4 态模式切换回归与 ELF 符号化异常捕获。Windows 宿主默认通过 Node.js + WASM 运行器（[tools/esp_emu_wasm.mjs](./tools/esp_emu_wasm.mjs)），Linux/macOS/WSL/CI 自动优先调用原生 `esp-emu` CLI（支持 `--gdb` / `--trace` / `--i2s-wav`）。**严禁为迁就模拟器而在 `main/` 或 `components/` 中植入 `#ifdef EMU` 魔改分支**。
+- **L2 真机在环（`CoreBoard-1` HIL）**：蓝牙 Classic A2DP/AVRCP 推歌歌词、硬件 ASRC、ES8311/ES8388 真实声学与 AEC、ST7735S 60fps DMA 刷屏、ADC1 0dB 分压标定与 J5 功耗实测，在 `ESP32-S31-Function-CoreBoard-1` 上按 **闸口 1（板载 ES8311 跑 A2DP/AVRCP）→ 闸口 2（外接 ES8388 跑硬件 AEC + 模式切换压测）** 推进。
 
 ---
 
@@ -95,7 +96,7 @@ StickerTV_S31/
 
 - **MCP 事实优先**：查 ESP32-S31 / ESP-IDF v6.1.1 API、芯片外设限制或版本迁移差异时，优先调用 `espressif-docs` MCP 核验官方实时文档；编译、设置目标、清理与烧录优先调用 `esp-idf` MCP（EIM 配置见 [eim_config.toml](./eim_config.toml)）。
 - **规范驱动与最小上下文（Spec-Driven + Token 控制）**：总路线图见 [PLAN.md](./PLAN.md)，当前单步任务统一以根目录 [STEP.md](./STEP.md) 为执行契约（锁定本步目标、允许修改的文件白名单、禁止边界、验收命令与停止条件）；优先阅读 `STEP.md` 与对应 `.agents/skills/*/SKILL.md`，避免无边界全仓扫描。
-- **构建前体检与体积门禁**：每次修改固件代码或提交前，运行 `python tools/pre_check.py --check-size`，自动拦截 S31 引脚禁区、废弃旧 API、NVS 键名超 15 字符、64B Cache 对齐缺失，以及内部 DIRAM / Flash 体积相对 [size_baseline.json](./tools/size_baseline.json) 的异常膨胀。
+- **构建前体检、体积门禁与无硬件 SIL 门禁**：每次修改固件代码或提交前，运行 `python tools/pre_check.py --check-size`，自动拦截 S31 引脚禁区、废弃旧 API、NVS 键名超 15 字符、64B Cache 对齐缺失，以及内部 DIRAM / Flash 体积相对 [size_baseline.json](./tools/size_baseline.json) 的异常膨胀；随后运行 `python tools/hil_smoke.py --emu` 完成零硬件 SIL 回归门禁。
 - **证据驱动三级排错（L1 → L2 → L3）**：排查软硬件异常禁止凭猜测反复改码；按 [stickertv-debug-triage](./.agents/skills/stickertv-debug-triage/SKILL.md) 采集客观证据（L1：`dev_cli` 的 `status`/`mem`/`tasks`、开机 `ResetReason`、`hil_smoke.py` 或 `sim_pc` 截图；L2：Flash CoreDump `idf.py coredump-info` 与 USB-JTAG 无复位 OpenOCD/GDB；L3：`riscv32-esp-elf-addr2line` / `objdump`），形成可验证假设后做最小修改并复跑验收。
 - **小步 Git Checkpoint 与防发散回滚**：每完成一个 `STEP.md` 并通过对应验证（`pre_check.py --check-size` + 固件编译 / `sim_pc` 冒烟 / 真机 `hil_smoke.py`）后打一个小粒度语义化提交（`feat(...)` / `fix(...)` / `refactor(...)` / `chore(...)`），跨模块改动使用特性分支（`feat/`、`fix/`、`refactor/`）。同一复杂 Bug 连续 2~3 轮修改仍不收敛时，立即回退至上一个稳定 Git checkpoint 补充证据再出发，禁止在失控补丁上继续堆叠。
 - **历史记录与计划同步（防上下文断层）**：任何跨模块改动、设计方案调整、否决决定或阶段验收完成后，必须在同一次里程碑提交中同步更新 [DEVLOG.md](./DEVLOG.md)（按时间倒序写清“背景 Why / 变更 What / 架构取舍与否决项 / 实测指标”）与 [PLAN.md](./PLAN.md)（勾选完成项并刷新后续计划），确保新会话只读 `DEVLOG.md` + `STEP.md` 即可完整接续上下文。

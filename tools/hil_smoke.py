@@ -14,8 +14,12 @@ import dataclasses
 import datetime
 import json
 import os
+import queue
 import re
+import shutil
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol, Tuple
@@ -187,6 +191,201 @@ class PySerialTransport:
         self._ser.close()
 
 
+class SubprocessSerialTransport:
+    """SerialTransport backed by an `esp-emu` (native or Node.js WASM) subprocess."""
+
+    def __init__(self, cmd: List[str], cwd: Optional[Path] = None) -> None:
+        self._cmd = cmd
+        self._rx_queue: queue.Queue[bytes] = queue.Queue()
+        self._closing = False
+        self._eof = False
+        self._proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd is not None else None,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        self._reader = threading.Thread(target=self._reader_loop, daemon=True)
+        self._reader.start()
+
+    def _reader_loop(self) -> None:
+        assert self._proc.stdout is not None
+        try:
+            while not self._closing:
+                chunk = self._proc.stdout.read(4096)
+                if not chunk:
+                    break
+                self._rx_queue.put(chunk)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._eof = True
+
+    @property
+    def returncode(self) -> Optional[int]:
+        return self._proc.poll()
+
+    def is_alive(self) -> bool:
+        return self._proc.poll() is None
+
+    def write(self, data: bytes) -> None:
+        if self._proc.poll() is not None:
+            raise RuntimeError(f"Emulator process exited early (rc={self._proc.returncode})")
+        assert self._proc.stdin is not None
+        self._proc.stdin.write(data)
+        self._proc.stdin.flush()
+
+    def read_available(self, wait_s: float = 0.05) -> bytes:
+        chunks: List[bytes] = []
+        try:
+            first = self._rx_queue.get(timeout=max(0.0, wait_s))
+            chunks.append(first)
+        except queue.Empty:
+            return b""
+        while True:
+            try:
+                chunks.append(self._rx_queue.get_nowait())
+            except queue.Empty:
+                break
+        return b"".join(chunks)
+
+    def reset_input(self) -> None:
+        while True:
+            try:
+                self._rx_queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def close(self) -> None:
+        self._closing = True
+        if self._proc.stdin is not None:
+            try:
+                self._proc.stdin.close()
+            except OSError:
+                pass
+        if self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=2.0)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    self._proc.kill()
+                    self._proc.wait(timeout=2.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        if self._proc.stdout is not None:
+            try:
+                self._proc.stdout.close()
+            except OSError:
+                pass
+        self._reader.join(timeout=1.0)
+
+
+def ensure_merged_firmware(firmware_path: Path, build_dir: Path = Path("build")) -> Path:
+    """Return `firmware_path` if up-to-date, or merge from `build/flasher_args.json` via esptool."""
+    app_bin = build_dir / "StickerTV-S31.bin"
+    if firmware_path.exists():
+        if not app_bin.exists() or firmware_path.stat().st_mtime >= app_bin.stat().st_mtime:
+            return firmware_path
+
+    flasher_args_path = build_dir / "flasher_args.json"
+    if not flasher_args_path.exists():
+        if firmware_path.exists():
+            return firmware_path
+        raise RuntimeError(
+            f"Merged firmware '{firmware_path}' not found and '{flasher_args_path}' is missing. "
+            "Build the firmware first (`idf.py build`)."
+        )
+
+    meta = json.loads(flasher_args_path.read_text(encoding="utf-8"))
+    flash_settings = meta.get("flash_settings", {})
+    flash_size = str(flash_settings.get("flash_size", "16MB"))
+    flash_mode = str(flash_settings.get("flash_mode", "dio"))
+    flash_freq = str(flash_settings.get("flash_freq", "80m"))
+    chip = str(meta.get("extra_esptool_args", {}).get("chip", "esp32s31"))
+    flash_files: Dict[str, str] = meta.get("flash_files", {})
+
+    cmd: List[str] = [
+        sys.executable,
+        "-m",
+        "esptool",
+        "--chip",
+        chip,
+        "merge-bin",
+        "-o",
+        str(firmware_path),
+        "--pad-to-size",
+        flash_size,
+        "--flash-mode",
+        flash_mode,
+        "--flash-freq",
+        flash_freq,
+        "--flash-size",
+        flash_size,
+    ]
+    for offset, rel_file in sorted(flash_files.items(), key=lambda kv: int(kv[0], 16)):
+        part_path = build_dir / rel_file
+        if not part_path.exists():
+            raise RuntimeError(f"Missing flash part '{part_path}' referenced by {flasher_args_path}")
+        cmd.extend([offset, str(part_path)])
+
+    firmware_path.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        if firmware_path.exists():
+            return firmware_path
+        raise RuntimeError(
+            f"Failed to merge firmware with esptool (rc={proc.returncode}): "
+            f"{proc.stderr.strip() or proc.stdout.strip()}\n"
+            f"Run `esptool --chip {chip} merge-bin ...` inside ESP-IDF v6.1.1 environment."
+        )
+    return firmware_path
+
+
+def resolve_emu_command(
+    backend: str,
+    emu_bin: Optional[Path],
+    firmware_path: Path,
+    elf_path: Optional[Path],
+    repo_root: Optional[Path] = None,
+) -> Tuple[str, List[str]]:
+    """Resolve emulator subprocess command (`native` or `wasm`)."""
+    root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
+    wasm_wrapper = root / "tools" / "esp_emu_wasm.mjs"
+    wasm_bin = root / "tools" / "cache" / "esp-emu-wasm" / "www" / "pkg" / "esp_emu_bg.wasm"
+
+    selected = backend
+    native_exe: Optional[str] = str(emu_bin) if emu_bin is not None else shutil.which("esp-emu")
+
+    if selected == "auto":
+        selected = "native" if native_exe else "wasm"
+
+    if selected == "native":
+        if not native_exe:
+            raise RuntimeError("`esp-emu` binary not found in PATH and --emu-bin not specified")
+        cmd = [native_exe, "--chip", "esp32s31", "--firmware", str(firmware_path)]
+    elif selected == "wasm":
+        node_exe = shutil.which("node")
+        if not node_exe:
+            raise RuntimeError("Node.js (`node`) is required for --emu-backend wasm")
+        if not wasm_wrapper.exists():
+            raise RuntimeError(f"Missing WASM wrapper: {wasm_wrapper}")
+        if not wasm_bin.exists():
+            raise RuntimeError(
+                f"Missing esp-emu WASM binary at {wasm_bin}. "
+                f"Run `node {wasm_wrapper} --install-hint` for download instructions."
+            )
+        cmd = [node_exe, str(wasm_wrapper), "--chip", "esp32s31", "--firmware", str(firmware_path)]
+    else:
+        raise RuntimeError(f"Unsupported --emu-backend '{backend}'")
+
+    if elf_path is not None and elf_path.exists():
+        cmd.extend(["--elf", str(elf_path)])
+    return selected, cmd
+
+
 class TranscriptLogger:
     def __init__(self, log_path: Optional[Path]) -> None:
         self._fp = None
@@ -286,14 +485,49 @@ def evaluate_session(
     args: argparse.Namespace,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Dict[str, object]:
-    """Run all requested HIL checks and return a structured report dictionary."""
+    """Run all requested HIL/SIL checks and return a structured report dictionary."""
     checks: List[CheckResult] = []
-    metrics: Dict[str, object] = {}
+    is_emu = bool(getattr(args, "emu", False))
+    metrics: Dict[str, object] = {
+        "mode": "sil_emu" if is_emu else "hil_serial",
+    }
+    if is_emu and getattr(args, "emu_backend", None):
+        metrics["emu_backend"] = str(args.emu_backend)
 
     def record(name: str, passed: bool, detail: str) -> None:
         checks.append(CheckResult(name=name, passed=passed, detail=detail))
         tag = "PASS" if passed else "FAIL"
         print(f"[{tag}] {name}: {detail}")
+
+    boot_chunk_offset = 0
+    boot_unexpected_rst = False
+    if is_emu:
+        boot_tmo = float(getattr(args, "boot_timeout", 25.0))
+        boot_raw, got_boot_prompt = session.read_until(
+            lambda s: PROMPT_STR in strip_ansi(s),
+            timeout=boot_tmo,
+        )
+        boot_clean = strip_ansi(boot_raw).replace("\r\n", "\n")
+        has_fw = "Firmware:" in boot_clean
+        has_rst = "ResetReason:" in boot_clean
+        rst_lines = [line for line in boot_clean.splitlines() if "rst:0x" in line]
+        boot_unexpected_rst = (len(rst_lines) > 1) or any("POWERON" not in line for line in rst_lines)
+        boot_ok = got_boot_prompt and has_fw and has_rst and not boot_unexpected_rst
+        banner_lines = [
+            line.strip()
+            for line in boot_clean.splitlines()
+            if ("Firmware:" in line) or ("ResetReason:" in line) or ("Flash:" in line and "PSRAM:" in line)
+        ]
+        if banner_lines:
+            metrics["boot_banner"] = banner_lines
+        record(
+            "boot_banner",
+            boot_ok,
+            " | ".join(banner_lines)
+            if boot_ok
+            else f"got_prompt={got_boot_prompt}, has_fw={has_fw}, has_rst={has_rst}, unexpected_rst={boot_unexpected_rst}",
+        )
+        boot_chunk_offset = len(session.all_rx_chunks)
 
     # 1. Sync CLI prompt
     prompt_ok = session.sync_prompt()
@@ -422,8 +656,13 @@ def evaluate_session(
             )
 
     # 7. Global fatal/panic check across entire transcript
-    full_transcript = "".join(session.all_rx_chunks)
-    fatal_hits = find_matching_lines(full_transcript, FATAL_PATTERNS)
+    boot_transcript = "".join(session.all_rx_chunks[:boot_chunk_offset])
+    runtime_transcript = "".join(session.all_rx_chunks[boot_chunk_offset:])
+    boot_fatal_patterns = [pat for pat in FATAL_PATTERNS if pat != "rst:0x"]
+    fatal_hits = find_matching_lines(boot_transcript, boot_fatal_patterns)
+    if boot_unexpected_rst:
+        fatal_hits.append("unexpected reset in boot banner")
+    fatal_hits.extend(find_matching_lines(runtime_transcript, FATAL_PATTERNS))
     record(
         "no_fatal_or_panic",
         len(fatal_hits) == 0,
@@ -654,7 +893,39 @@ def run_dry_run_self_tests() -> int:
     stress_chk = next(c for c in r4["checks"] if c["name"] == "mode_arbiter_stress")
     assert r4["overall_passed"] is False and stress_chk["passed"] is False, "Case 4 should fail on SRAM leak"
 
-    print("\n[DRY-RUN] ALL 4 SYNTHETIC VERDICT SELF-TESTS PASSED!")
+    # Case 5: SubprocessSerialTransport round-trip + SIL boot_banner check -> PASS
+    print("\n--- Dry-run Case 5: SubprocessSerialTransport + SIL Boot Banner ---")
+    sub_script = (
+        "import sys\n"
+        "sys.stdout.write('rst:0x1 (POWERON),boot:0x12\\r\\n')\n"
+        "sys.stdout.write('I (300) app_main: Firmware: test-sim | IDF: v6.1.1\\r\\n')\n"
+        "sys.stdout.write('I (300) app_main: ResetReason: POWERON (1)\\r\\n')\n"
+        "sys.stdout.write('I (300) app_main: Flash: 16 MB | PSRAM: 16 MB\\r\\n')\n"
+        "sys.stdout.write('stv> ')\n"
+        "sys.stdout.flush()\n"
+        "for line in sys.stdin:\n"
+        "    cmd = line.strip()\n"
+        "    if cmd == 'status':\n"
+        "        sys.stdout.write('Target    : S31_COREBOARD\\r\\nScene     : home_clock (depth=1)\\r\\nAudioMode : IDLE\\r\\nWebPortal : OFFLINE\\r\\nstv> ')\n"
+        "    elif cmd == 'mem':\n"
+        "        sys.stdout.write('Internal SRAM: free=254151 B (248.2 KB) | min=185208 B (180.9 KB) | largest=147456 B\\r\\nstv> ')\n"
+        "    else:\n"
+        "        sys.stdout.write('stv> ')\n"
+        "    sys.stdout.flush()\n"
+    )
+    tp5 = SubprocessSerialTransport([sys.executable, "-u", "-c", sub_script])
+    try:
+        s5 = CliSession(tp5, timeout=3.0, logger=noop_logger)
+        r5 = evaluate_session(
+            s5,
+            make_args(emu=True, emu_backend="mock_subproc", boot_timeout=5.0, idle_secs=0.0, web_selftest=False),
+        )
+    finally:
+        tp5.close()
+    boot_chk = next(c for c in r5["checks"] if c["name"] == "boot_banner")
+    assert r5["overall_passed"] is True and boot_chk["passed"] is True, f"Case 5 should pass: {r5}"
+
+    print("\n[DRY-RUN] ALL 5 SYNTHETIC VERDICT SELF-TESTS PASSED!")
     return 0
 
 
@@ -676,12 +947,43 @@ def list_serial_ports() -> int:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="StickerTV-S31 HIL Serial Smoke & Stress Test Tool (dev_cli)"
+        description="StickerTV-S31 HIL/SIL Serial Smoke & Stress Test Tool (dev_cli)"
     )
     parser.add_argument("--list-ports", action="store_true", help="Enumerate available serial ports and exit")
     parser.add_argument("--port", help="Target serial port, e.g. COM5 or /dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=115200, help="Serial baudrate (default: 115200)")
-    parser.add_argument("--timeout", type=float, default=3.0, help="Per-command prompt timeout in seconds (default: 3.0)")
+    parser.add_argument("--emu", action="store_true", help="Run against esp-emu SIL instead of hardware serial port")
+    parser.add_argument(
+        "--emu-backend",
+        choices=["auto", "native", "wasm"],
+        default="auto",
+        help="Emulator backend for --emu (default: auto -> native esp-emu if in PATH, else Node.js WASM)",
+    )
+    parser.add_argument("--emu-bin", type=Path, help="Explicit path to native esp-emu binary")
+    parser.add_argument(
+        "--firmware",
+        type=Path,
+        default=Path("build/merged-binary.bin"),
+        help="Merged flash binary for --emu (default: build/merged-binary.bin)",
+    )
+    parser.add_argument(
+        "--elf",
+        type=Path,
+        default=Path("build/StickerTV-S31.elf"),
+        help="Application ELF for symbolicated panic reports in --emu (default: build/StickerTV-S31.elf)",
+    )
+    parser.add_argument(
+        "--boot-timeout",
+        type=float,
+        default=25.0,
+        help="Seconds to wait for initial 'stv> ' prompt in --emu mode (default: 25.0)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        help="Per-command prompt timeout in seconds (default: 3.0 for serial, 10.0 for --emu)",
+    )
     parser.add_argument("--idle-secs", type=float, default=15.0, help="Idle watch window for ghost keys/panics (0 to skip)")
     parser.add_argument("--skip-io-check", action="store_true", help="Skip virtual key/joy/scene/led check")
     parser.add_argument("--web-selftest", action="store_true", help="Run `web start`, `web selftest` HTTP E2E, and `web stop`")
@@ -706,12 +1008,29 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.dry_run:
         return run_dry_run_self_tests()
 
-    if not args.port:
-        parser.error("--port is required unless --list-ports or --dry-run is specified")
+    if not args.emu and not args.port:
+        parser.error("--port or --emu is required unless --list-ports or --dry-run is specified")
+    if args.emu and args.port:
+        parser.error("--emu and --port cannot be used together")
+
+    if args.timeout is None:
+        args.timeout = 10.0 if args.emu else 3.0
 
     logger = TranscriptLogger(args.log_file)
     try:
-        transport = PySerialTransport(args.port, args.baud, args.timeout)
+        if args.emu:
+            fw_path = ensure_merged_firmware(args.firmware)
+            backend_name, emu_cmd = resolve_emu_command(
+                backend=args.emu_backend,
+                emu_bin=args.emu_bin,
+                firmware_path=fw_path,
+                elf_path=args.elf,
+            )
+            args.emu_backend = backend_name
+            print(f"[INFO] Starting SIL emulator ({backend_name}): {' '.join(emu_cmd)}")
+            transport: SerialTransport = SubprocessSerialTransport(emu_cmd)
+        else:
+            transport = PySerialTransport(args.port, args.baud, args.timeout)
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         logger.close()
