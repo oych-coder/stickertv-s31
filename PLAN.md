@@ -1,8 +1,8 @@
-# StickerTV-S31 后续开发与验证执行计划（CoreBoard-1 先行版）
+# StickerTV-S31 开发与验证总路线图（PLAN）
 
 > **核心策略**：**官方 `ESP32-S31-Function-CoreBoard-1` 真机软件验证先行 → 用实测数据反向指导后期硬件方案微调（软定硬）**
 > **适用基线**：ESP-IDF v6.1.1 + 自研双缓冲 2D 像素引擎（`ui_engine`）+ 机载 Web 工作台（`lan_portal` + `web_portal`）+ PC 端 SDL2 模拟器（`sim_pc`）
-> **更新日期**：2026-12-03
+> **红线约定**：硬件禁区、API 约束与 AI 协作纪律统一以 [AGENTS.md](./AGENTS.md) 为准，本文件专注开发路线、基线现状与阶段验收。
 
 ---
 
@@ -22,11 +22,13 @@
 
 | 模块 / 产物 | 当前状态 | 关键事实与验证情况 |
 | :--- | :--- | :--- |
-| **固件编译链路** | 已通 | ESP-IDF v6.1.1（`esp32s31`）已编出 `build/StickerTV-S31.bin`（约 1.32 MB），对照 `partitions.csv` 的双 4 MB OTA 分区（`ota_0` / `ota_1`）与 `model`（4 MB）/ `www`（3.875 MB）分区裕量充足 |
+| **固件编译链路** | 已通 | ESP-IDF v6.1.1（`esp32s31`）已编出 `build/StickerTV-S31.bin`（约 `1.45 MB` / `total_size=1,449,502 B`，`DIRAM used=251,736 B / free=252,008 B`），对照 `partitions.csv` 的双 4 MB OTA 分区（`ota_0` / `ota_1`）、`model`（4 MB）、`www`（3.8125 MB）与末尾 `coredump`（64 KB）分区裕量充足 |
 | **PC 模拟器** | 已通 | `sim_pc/build/stickertv_sim.exe` 已跑通编译及无头截图冒烟（`smoke_home.png`） |
 | **双目标 BSP 隔离** | 已搭建 | `components/bsp/Kconfig.projbuild` 已隔离 `STICKERTV_TARGET_S31_COREBOARD` / `STICKERTV_TARGET_S31_MINITOO_V1` 与 `ES8311` / `ES8388` 选择 |
 | **S31 基础外设驱动** | 已落地 | ADC1 `0 dB` + `adc_cali_create_scheme_line_fitting()` + `adc_cali_chan_raw_to_voltage()`、4-bit SDMMC Slot 0（`GPIO20~25`）、ST7735S `esp_lcd` SPI DMA、64B 对齐 `2×40 KB` Ping-Pong 双缓冲 |
 | **资源与机载 Web** | 已成型 | `sticker_core`（NVS 进度 + TF 卡 JSON/资产索引 + 内置兜底资源）、`lan_portal`（14 个 REST API + 流式 OTA）与 `web_portal`（`index.html.gz` 约 36 KB）均已就位 |
+| **Phase 0.1 裸板交互** | 已落地 | 默认关闭 CoreBoard 悬空 `GPIO43` ADKEY/摇杆采样；已接通 BOOT 键（`GPIO61`）、`GPIO60` RGB LED、`main/dev_cli.c`、内部 SRAM 最低水位监控及开机 `Firmware`/`ResetReason` 打印 |
+| **AI 门禁与排错基建** | 已落地 | `tools/pre_check.py`（S31 静态红线 + `size_baseline.json` 体积门禁）、`tools/hil_smoke.py`（串口自动化冒烟）、Flash CoreDump + `TASK_WDT_PANIC`、三级排错技能 `stickertv-debug-triage`，以及 `DEVLOG.md` / `STEP.md` 上下文契约 |
 
 ### 2.2 当前缺口与已知隐患
 
@@ -37,8 +39,8 @@
    - `components/apps/` 仅包含 `app_home_clock.c`、`app_selftest.c`、`app_web_portal.c` 三个基础场景，缺少统一的 **App Launcher** 与核心玩法（蓝牙歌词屏、故事机/白噪音、贴纸册、离线互动游戏）。
 3. **电源与休眠尚未补齐**：
    - `components/bsp/src/bsp_power.c` 仅实现 `VBAT_ADC` 分压采样（无硬件时回退模拟值），尚未接 BQ25601 I2C 与 `LP_GPIO2` Deep-sleep。
-4. **裸板实机阻塞隐患（高优）**：
-   - `components/bsp/src/bsp_input.c` 默认轮询采样 `GPIO43`（`BSP_ADC_ADKEY_CH`）。当 CoreBoard-1 裸板未接外置分压电阻梯时，`GPIO43` 悬空会随噪声漂移并连续误触发 `AD1~AD6` 幽灵按键。**必须在刷机验证前优先隔离。**
+4. **裸板实机首刷待验收（见 [STEP.md](./STEP.md)）**：
+   - 软件侧已通过 `CONFIG_STICKERTV_INPUT_ADKEY_ENABLE=n` 隔离悬空 `GPIO43` 幽灵按键隐患（`6aab907`）；当前待接上 CoreBoard-1 完成 **Phase 0.2** 真机首次刷机与 `hil_smoke.py` 实测。
 
 ---
 
@@ -66,22 +68,18 @@ Phase 0 (2~3天)          Phase 1 (1~2周)              Phase 2 (1~2周)        
 （零飞线可启动可交互）    （插喇叭跑通 BT/本地/单麦SR）    （sim_pc 与真机双轨对齐）      （软定硬：定屏幕/Codec/外壳）
 ```
 
-### Phase 0：开发板裸板友好化改造与零外设冒烟（2~3 天）
+### Phase 0：开发板裸板友好化改造与零外设冒烟（Phase 0.1 已完成 ✅ / Phase 0.2 待真机）
 
 **阶段目标**：消除裸板悬空引脚误触，让 CoreBoard-1 仅插一根 Type-C 线就能启动、交互、观测和 OTA。
 
-- **核心任务**：
-  1. **输入通道可配置化**：在 `components/bsp/Kconfig.projbuild` 与 `bsp_input.c` 中新增开关（如 `CONFIG_STICKERTV_INPUT_ADKEY_ENABLE` / `CONFIG_STICKERTV_INPUT_JOY_ENABLE`），CoreBoard 默认关闭 `GPIO43` ADKEY 采样，彻底杜绝裸板幽灵按键。
-  2. **补齐零外设交互手段**：
-     - 复用板载 **BOOT 键（`GPIO61`）**：短按循环切换核心模式/测试页，长按（≥ 1.2 s）一键拉起/关闭 `lan_portal`（SoftAP + Web 工作台）。
-     - 驱动板载 **WS2812 RGB LED（`GPIO60`）**：以颜色/呼吸态区分 `IDLE / BT_SPEAKER / LOCAL_STORY / VOICE / WEB_PORTAL / ERROR`。
-     - 新增 **串口调试与虚拟按键 CLI**（可用 `esp_console` 或轻量化 UART/USB-JTAG 行解析）：支持 `key up/down/left/right/ok/menu/back`、`mode <id>`、`mem`、`sd` 等指令。
-  3. **内部 SRAM 最低水位监控**：在 `main/app_main.c` 周期遥测与 `app_selftest.c` 中补充 `heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)`，建立内存红线基线。
-  4. **裸板首次刷机验证**：核对启动日志（Flash 16 MB、PSRAM 16 MB、双核运行正常）、测试手机连接 Web 工作台上传贴纸与触发 4 KB 流式 OTA 升级。
-- **验收标准（Go / No-Go）**：
-  - [ ] 裸板连续运行 ≥ 30 分钟无幽灵按键日志、无 Watchdog 复位。
+- **Phase 0.1 软件与工程门禁（已完成 ✅，见 `6aab907` / `9c673f5` / `35235f4`）**：
+  - [x] 输入通道可配置化：CoreBoard 默认关闭 `GPIO43` ADKEY 与摇杆采样，消除悬空幽灵按键隐患。
+  - [x] 零外设交互与开机诊断：接通 BOOT 键（`GPIO61`）、`GPIO60` RGB LED、`dev_cli.c`、内部 SRAM 最低水位监控、`Firmware` / `ResetReason` 打印与 Flash CoreDump。
+  - [x] 自动化门禁：`tools/pre_check.py --check-size` 与 `tools/hil_smoke.py --dry-run` 已通过。
+- **Phase 0.2 裸板首次刷机与冒烟验收（进行中，执行契约见 [STEP.md](./STEP.md)）**：
+  - [ ] 使用 `tools/hil_smoke.py` 对 CoreBoard-1 执行裸板首刷与连续静置（≥ 30 分钟），验证零幽灵按键日志、无 Watchdog 复位。
   - [ ] BOOT 键 + 串口命令可完整控制场景与模式切换，`GPIO60` RGB 状态与当前模式一致。
-  - [ ] 手机可通过 Web 工作台完成贴纸提交（无卡时给出明确兜底或 Flash 存储反馈）及至少一次完整 OTA 升级回滚测试。
+  - [ ] 手机可通过 Web 工作台完成贴纸提交（无卡时给出明确兜底反馈）及至少一次完整 OTA 升级回滚测试，并把实测 `free_sram` / `min_free_sram` 基线填入 [DEVLOG.md](./DEVLOG.md)。
 
 ---
 
@@ -96,7 +94,10 @@ Phase 0 (2~3天)          Phase 1 (1~2周)              Phase 2 (1~2周)        
      - **`MODE_BT_SPEAKER`**：在 `sdkconfig.defaults` 打开 Bluedroid + A2DP Sink（SBC/AAC）+ AVRCP（开启 `CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST`），跑通手机推歌、AVRCP 音量联动与歌名/歌手/网易云/QQ 音乐 UTF-8 蓝牙歌词元数据回调。
      - **`MODE_LOCAL_STORY`**：不强依赖 TF 卡，先在板载 16 MB Flash（`www` LittleFS 分区或测试音频目录）预置几段测试 MP3/WAV，打通本地解码（`esp_audio_codec`）与断点位置保存。
      - **`MODE_VOICE_INTERACT`（单麦先行）**：在 `main/idf_component.yml` 启用 `espressif/esp-sr`，在 Core 1 跑通单麦 AFE + WakeNet/MultiNet，实测唤醒率、命令识别延迟与内存占用。
-  4. **四态互斥与抗泄漏压测**：完善 `audio_engine_set_mode()` 真正执行协议栈/解码器/AFE 启停与资源释放；通过串口脚本对 `BT_SPEAKER ↔ LOCAL_STORY ↔ VOICE_INTERACT ↔ LAN_PORTAL` 连续切换 ≥ 50 次。
+  4. **四态互斥与抗泄漏压测**：完善 `audio_engine_set_mode()` 真正执行协议栈/解码器/AFE 启停与资源释放；通过 `tools/hil_smoke.py --stress-modes 50` 对 `BT_SPEAKER ↔ LOCAL_STORY ↔ VOICE_INTERACT ↔ LAN_PORTAL` 连续切换 ≥ 50 次。
+  5. **工程效率与 HIL 回归工具补齐（P1）**：
+     - 在 `main/dev_cli.c` 扩展 `param list / set <k> <v> / save` 在线热调参数通道（覆盖 `audio.vol`、`audio.mic_gain`、`led.brightness`、`input.adkey_tol_mv`、`lcd.bl_pct`），并配套单文件 Chrome Web Serial 调参台 `tools/web_tuner.html`（实时滑块调优 + 一键导出 JSON 回写默认配置）。
+     - 在 `main/dev_cli.c` 扩展 `ftm check` 硬件综合自检命令并接入 `tools/hil_smoke.py --ftm-check`，作为每次迭代后的自动化硬件回归门禁。
 - **验收标准（Go / No-Go）**：
   - [ ] 手机连接蓝牙播放音乐 ≥ 30 分钟不断连、无明显爆音/卡顿；AVRCP 稳定回调 UTF-8 歌名与歌词文本。
   - [ ] 本地测试音频可流畅播放、调音、暂停与断点续播。
@@ -134,8 +135,10 @@ Phase 0 (2~3天)          Phase 1 (1~2周)              Phase 2 (1~2周)        
 | **1. 音频 Codec 选型** | 评估单麦按键/静音唤醒是否满足日常交互；验证大音量放歌下是否必须支持语音打断 | **路线 A**：沿用更低成本/更小封装的 **ES8311**（配物理触发或短距唤醒）<br>**路线 B**：若刚需边放歌边语音打断，再给 CoreBoard-1 接 **外置 ES8388 模块** 补测双差分硬件 AEC（`MR` 模式）后定型 |
 | **2. 显示屏规格** | 真机实看 1.77" ST7735S（128×160）的像素颗粒度、字号可读性与歌词行数 | **保留 1.77" ST7735S**（贴合迷你小电视比例与低 SRAM 占用）vs **升级 2.0"/2.4" ST7789（240×320）**（需同步评估 PSRAM 双缓冲或局部刷新策略） |
 | **3. 存储形态** | 统计固件（~1.5~2 MB）、语音模型与兜底资源占 Flash 比例 | **仅板载 16/32 MB QSPI Flash**（极简防脱落、省卡座成本）vs **保留 4-bit TF 卡槽**（海量故事音频与用户扩展） |
-| **4. 机壳与结构** | 结合屏幕尺寸与实际拆机结果（填完 `divoom_minitoo_pcb.md`） | **借壳 Divoom MiniToo**（单板或主板+FPC副板）vs **定制 3D 打印外壳 + 成品音腔喇叭** |
+| **4. 机壳与结构** | 结合屏幕尺寸与实际拆机结果（填完 [docs/hardware_minitoo_v1.md](./docs/hardware_minitoo_v1.md)） | **借壳 Divoom MiniToo**（单板或主板+FPC副板）vs **定制 3D 打印外壳 + 成品音腔喇叭** |
 | **5. Type-C 与电源** | 使用 CoreBoard-1 双 Type-C 与 J5 电流跳线实测各模式功耗、发热与充电管理需求 | **Type-C 推荐**：直连 `GPIO33/34`（免串口芯片一键烧录调试）+ 预留 0 Ω 跳线切 Pin 44/45 USB OTG + 留 `UART0`/`BOOT` 焊盘；正式板补齐 BQ25601 I2C 与 `LP_GPIO2` Deep-sleep |
+
+> **量产安全封口清单（P2，研发期严格延后）**：正式板定型并准备小批量出货时，再补充独立量产配置 `sdkconfig.prod`（开启 Flash 加密、Secure Boot 与永久禁用 JTAG）及 `tools/factory_provision.py`（一机一密 NVS 凭证写入）。研发与联调阶段严禁烧写 eFuse，确保 L2 USB-JTAG 取证通道始终可用。
 
 ---
 
@@ -150,21 +153,12 @@ Phase 0 (2~3天)          Phase 1 (1~2周)              Phase 2 (1~2周)        
 
 ---
 
-## 6. 关键工程红线速查（贯穿全阶段）
+## 6. 关联文档索引
 
-- **512 KB 内部 HP SRAM 互斥**：Bluedroid A2DP、ESP-SR AFE/WakeNet、Wi-Fi HTTP/OTA 严禁同时驻留；通过 `audio_engine` 四态仲裁器硬互斥，并始终保留 `CONFIG_BT_ALLOCATION_FROM_SPIRAM_FIRST=y` 与 `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536`。
-- **非对称双核硬绑核**：`Core 1`（唯一具备 128-bit PIE/SIMD 单元）专职运行音频解码、重采样与 ESP-SR；`Core 0` 专职运行 2D 像素渲染、SDMMC、事件循环与 `lan_portal`。
-- **L1 D-Cache 64B 对齐**：内部 DMA-capable SRAM 双缓冲显存保持 `DMA_ATTR __attribute__((aligned(64)))`，渲染主循环禁止动态 `malloc/free`。
-- **ESP32-S31 ADC1 铁律**：仅 `GPIO42~49` 支持 ADC1 且仅支持 `ADC_ATTEN_DB_0`（0~2.0 V），必须使用 `adc_cali_create_scheme_line_fitting()` + `adc_cali_chan_raw_to_voltage()`。
-- **防爆音与 Strapping 纪律**：严禁复用 `GPIO26~28 / 30~32`（Flash）；`GPIO36/37/60/61` 为 Strapping 脚；功放 `PA_EN` 必须严格先静音延时后使能、切换先关断。
-
----
-
-## 7. 关联文档索引
-
+- 历史演进与架构决策日志（新会话必读）：[DEVLOG.md](./DEVLOG.md)
+- 当前单步执行契约：[STEP.md](./STEP.md)
 - 工程开发总则与红线：[AGENTS.md](./AGENTS.md)
-- S31 裸片 PCBA 硬件基线（后期正式板参考）：[stickertv_s31_a_pcba.md](./stickertv_s31_a_pcba.md)
-- 机载 Web (SPA+PWA) 与 REST API 契约：[stickertv_s3_web_spa_pwa.md](./stickertv_s3_web_spa_pwa.md)
-- Divoom MiniToo 拆机测绘清单：[divoom_minitoo_pcb.md](./divoom_minitoo_pcb.md)
+- Phase 3 正式板 PCBA 工艺与 MiniToo 拆机测绘档案：[docs/hardware_minitoo_v1.md](./docs/hardware_minitoo_v1.md)
+- 机载 Web (SPA+PWA) 与 REST API 契约：[.agents/skills/stickertv-web-portal/SKILL.md](./.agents/skills/stickertv-web-portal/SKILL.md)
 - 16 MB 分区表：[partitions.csv](./partitions.csv)
 - 官方 CoreBoard-1 本地参考手册：[esp-dev-kits-zh_CN-master-esp32s31.pdf](../spec_doc/esp-dev-kits-zh_CN-master-esp32s31.pdf)（英文版：[esp-dev-kits-en-master-esp32s31.pdf](../spec_doc/esp-dev-kits-en-master-esp32s31.pdf)）

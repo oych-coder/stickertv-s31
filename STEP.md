@@ -1,7 +1,7 @@
 # STEP.md — 当前单步执行契约
 
 - **Step ID**: `Phase-0.2`
-- **Parent Plan**: [stickertv_s31_dev_plan.md](./stickertv_s31_dev_plan.md)（Phase 0：开发板裸板友好化改造与零外设冒烟）
+- **Parent Plan**: [PLAN.md](./PLAN.md)（Phase 0：开发板裸板友好化改造与零外设冒烟）
 - **Target**: `ESP32-S31-Function-CoreBoard-1`（`esp32s31`, `ESP-IDF v6.1.1`）
 - **Status**: `READY_FOR_HW`
 
@@ -41,4 +41,4 @@
 | Web 开启时 `min_free_sram` | 待测 | `web selftest` 后 `mem` |
 | 完整串口日志路径 | `build/hil_phase0.log` | `--log-file` 留档 |
 
-> **轮转说明**：本步全部勾选并通过后打一个 Git checkpoint commit，随后覆写本文件进入下一子步：`Phase-1.1: bsp_audio 接口与 bsp_es8311.c 防爆音驱动`。
+> **轮转说明**：本步全部勾选并通过后，先同步更新 [DEVLOG.md](./DEVLOG.md)（记入实测数据与结论）与 [PLAN.md](./PLAN.md)（勾选 Phase 0.2 验收项），再打 Git checkpoint commit，随后覆写本文件进入下一子步：`Phase-1.1: bsp_audio 接口与 bsp_es8311.c 防爆音驱动`。
