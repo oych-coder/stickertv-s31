@@ -5,13 +5,13 @@
 
 ---
 
-## 当前状态快照（2026-12-03）
+## 当前状态快照（2026-12-04）
 
 | 维度 | 当前状态 |
 | :--- | :--- |
 | **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`esp-emu` v1.3.0 L1 SIL 虚拟在环流水线已接入并通过验证 ✅；`Phase 0.2` 待接 CoreBoard-1 真机首刷（见 [STEP.md](./STEP.md)） |
 | **最新基线 Commit** | `feat(tools): integrate esp-emulator v1.3.0 SIL runner into hil_smoke`（基于 `258e8ae`） |
-| **工具链与目标** | `ESP-IDF v6.1.1` / `esp32s31`（CoreBoard-1 默认开启板载 ES8311 + BOOT 键 + RGB LED） |
+| **工具链与目标** | `ESP-IDF v6.1.1` / `esp32s31`（宿主机已清理旧版 `v5.4.0`/`v6.0.3`，EIM / 环境变量 / VS Code / `esp-idf` MCP 已统一至 `v6.1.1`；CoreBoard-1 默认开启板载 ES8311 + BOOT 键 + RGB LED） |
 | **固件体积基线** | `total_size = 1,449,502 B`（`Flash used = 1,244,566 B`），`DIRAM used = 251,736 B / free = 252,008 B`（见 [tools/size_baseline.json](./tools/size_baseline.json)） |
 | **SIL 虚拟实测基线** | `esp-emu` v1.3.0 WASM：`Flash=16 MB`, `PSRAM=16 MB (16,772,528 B free)`；空闲 `sram_free=254,151 B / sram_min=185,208 B`；5 轮模式切换 `delta=0 B`；SoftAP 开启时 `sram_min=107,396 B` |
 | **真机实测基线** | 待真机首刷实测（将在 `Phase 0.2` 完成后填入本表与 `STEP.md`） |
@@ -19,6 +19,21 @@
 ---
 
 ## 历史变更与架构决策记录（倒序）
+
+### `[2026-12-04] 清理宿主机旧版 ESP-IDF（v5.4.0 / v6.0.3）并统一 v6.1.1 环境与 MCP 配置`
+
+- **背景（Why）**：解决 `2026-12-03` 环境核查中发现的宿主机多版本残留问题——包括旧版 `v5.4.0`（`C:\Espressif`）、`v6.0.3`（EIM）、用户环境变量 `IDF_TOOLS_PATH=c:\Espressif`、VS Code 用户/工作区配置残留的 `v5.4` 路径及正斜杠 `idf.currentSetup`，以及 `esp-idf` MCP 仍指向 `v6.0.3` / `StickerTV_S3` 的配置漂移。
+- **核心变更（What）**：
+  - **清理 `v6.0.3`**：通过 `eim remove v6.0.3` 移除注册与快捷方式，结束占用旧虚拟环境的 `v6.0.3` `idf.py mcp-server` 进程后，彻底删除 `v6.0.3` 专属目录与旧工具版本（`v6.0.3/`、`tools/python/v6.0.3/`、`espidf.constraints.v6.0.txt`、`esp-clang/esp-20.1.1_20250829`、`esp-clang-libs/esp-20.1.1_20250829`、`openocd-esp32/v0.12.0-esp32-20260703`）。
+  - **卸载 `v5.4.0`**：先备份 `C:\Espressif\tools\` 中的 3 个 EIM/`v6.1.1` 核心文件（`eim_idf.json`、`Microsoft.v6.1.1.PowerShell_profile.ps1`、`Microsoft.v6.1.1.PowerShell_deactivate.ps1`），随后静默执行 `C:\Espressif\unins000.exe /VERYSILENT` 卸载 `ESP-IDF Tools Offline 5.4`（同步清除注册表卸载项与开始菜单快捷方式），并将仅有的上述 3 个文件恢复保留至 `C:\Espressif\tools\`。
+  - **统一环境与 IDE / MCP 配置**：将 Windows 用户环境变量 `IDF_TOOLS_PATH` 更新为 `D:\Project\DIY_Project\09_esp32\espressif\tools`；清理 VS Code 用户配置 `Code\User\settings.json` 中的 4 个 `v5.4` 旧键并设置 `idf.currentSetup` 为 `v6.1.1`；将工作区 `.vscode/settings.json` 的 `idf.currentSetup` 修正为反斜杠路径以严格匹配 `eim_idf.json`；将 `C:\Users\ChadOu\.gemini\config\mcp_config.json` 的 `mcpServers.esp-idf` 更新为 `v6.1.1` 工具链与当前工程目录 `StickerTV_S31`。
+- **关键架构取舍与注意事项（Decisions / Notes）**：
+  - 保留最小化的 `C:\Espressif\tools\`（仅保留上述 3 个 EIM/`v6.1.1` 元数据与激活脚本），因为 `eim.exe`、`eim_config.toml`、`tools/pre_check.py` 与 VS Code 扩展 `v2.3.0` 在 Windows 下默认从该路径读取 `eim_idf.json`；累计释放约 `10.8 GB` 磁盘空间且对 `v6.1.1` 零破坏。
+- **验证结果（Verified）**：
+  - `eim list` 仅输出 `v6.1.1 (selected) [ok]`；`eim_idf.json`、VS Code 用户/工作区 `settings.json` 与 `mcp_config.json` 全部通过 JSON 校验。
+  - 激活 `Microsoft.v6.1.1.PowerShell_profile.ps1` 后 `idf.py --version` 输出 `ESP-IDF v6.1.1`，`idf.py mcp-server --help` 正常；`python tools/pre_check.py --check-size` 通过（40 文件 0 违规，DIRAM/Flash `delta = +0 B`）。
+
+---
 
 ### `[2026-12-03] 接入 esp-emulator (v1.3.0) 构建 L1 虚拟在环（SIL）流水线`
 
