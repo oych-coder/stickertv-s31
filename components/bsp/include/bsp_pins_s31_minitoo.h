@@ -40,6 +40,9 @@
 #define BSP_PIN_KEY_WAKE        GPIO_NUM_2
 #define BSP_PIN_JOY_SEL         GPIO_NUM_18
 
+#define BSP_PIN_RGB_LED         GPIO_NUM_NC
+#define BSP_PIN_KEY_BOOT        GPIO_NUM_NC
+
 /* ADC1 Analog Inputs (Hard-bound GPIO42~49, 0dB atten, 0~2.0V range) */
 #define BSP_PIN_VBAT_ADC        GPIO_NUM_42
 #define BSP_ADC_VBAT_CH         ADC_CHANNEL_0   /* 150k/100k (0.4x) divider -> 1.74V @ 4.35V */

@@ -36,6 +36,7 @@ typedef struct {
     bsp_joy_dir_t joy_dir;
     bool wake_pressed;
     bool joy_sel_pressed;
+    bool boot_pressed;
 } bsp_input_state_t;
 
 esp_err_t bsp_input_init(void);

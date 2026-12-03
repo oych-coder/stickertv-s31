@@ -37,6 +37,10 @@
 #define BSP_PIN_KEY_WAKE        GPIO_NUM_2   /* LP_GPIO2: Deep-sleep wakeup */
 #define BSP_PIN_JOY_SEL         GPIO_NUM_3   /* Digital center/select key */
 
+/* Onboard CoreBoard-1 interactive peripherals (Strapping pins, safe after reset) */
+#define BSP_PIN_RGB_LED         GPIO_NUM_60
+#define BSP_PIN_KEY_BOOT        GPIO_NUM_61
+
 /* Audio Codec Routing */
 #if CONFIG_STICKERTV_AUDIO_CODEC_ES8311
 /* Onboard ES8311 + NS4150B (Gate 1 BT Speaker & Lyrics zero-wire bring-up) */

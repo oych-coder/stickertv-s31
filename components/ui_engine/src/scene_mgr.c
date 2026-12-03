@@ -34,7 +34,7 @@ esp_err_t scene_mgr_push(const scene_t *scene)
 
 esp_err_t scene_mgr_pop(void)
 {
-    if (s_top < 0) {
+    if (s_top <= 0) {
         return ESP_ERR_INVALID_STATE;
     }
     if (s_stack[s_top].on_exit) {
@@ -42,6 +42,26 @@ esp_err_t scene_mgr_pop(void)
     }
     s_top--;
     return ESP_OK;
+}
+
+void scene_mgr_pop_to_root(void)
+{
+    while (s_top > 0) {
+        (void)scene_mgr_pop();
+    }
+}
+
+const char *scene_mgr_get_active_name(void)
+{
+    if (s_top < 0) {
+        return "none";
+    }
+    return s_stack[s_top].name ? s_stack[s_top].name : "unnamed";
+}
+
+int scene_mgr_get_depth(void)
+{
+    return s_top + 1;
 }
 
 void scene_mgr_dispatch_event(int evt_type, int evt_arg)

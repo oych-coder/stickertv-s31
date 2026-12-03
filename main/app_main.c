@@ -1,5 +1,7 @@
 #include <stdio.h>
+#include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -9,6 +11,7 @@
 
 #include "bsp_board.h"
 #include "bsp_input.h"
+#include "bsp_led.h"
 #include "bsp_power.h"
 #include "bsp_sdcard.h"
 #include "bsp_audio.h"
@@ -20,8 +23,132 @@
 #include "audio_engine.h"
 #include "lan_portal.h"
 #include "app_scenes.h"
+#include "dev_cli.h"
 
 static const char *TAG = "app_main";
+
+static QueueHandle_t s_scene_req_q = NULL;
+static volatile bool s_telemetry_en = false;
+static volatile uint32_t s_telemetry_period_ms = 1000;
+static volatile bool s_led_override = false;
+static volatile uint8_t s_led_ovr_r = 0;
+static volatile uint8_t s_led_ovr_g = 0;
+static volatile uint8_t s_led_ovr_b = 0;
+
+void app_ctrl_request_scene(app_scene_req_t req)
+{
+    if (s_scene_req_q != NULL) {
+        (void)xQueueSend(s_scene_req_q, &req, 0);
+    }
+}
+
+void app_ctrl_set_telemetry(bool enable, uint32_t period_ms)
+{
+    s_telemetry_period_ms = (period_ms >= 200) ? period_ms : 200;
+    s_telemetry_en = enable;
+}
+
+void app_ctrl_get_telemetry(bool *out_enable, uint32_t *out_period_ms)
+{
+    if (out_enable != NULL) {
+        *out_enable = s_telemetry_en;
+    }
+    if (out_period_ms != NULL) {
+        *out_period_ms = s_telemetry_period_ms;
+    }
+}
+
+void app_ctrl_set_led_override(bool override_en, uint8_t r, uint8_t g, uint8_t b)
+{
+    s_led_ovr_r = r;
+    s_led_ovr_g = g;
+    s_led_ovr_b = b;
+    s_led_override = override_en;
+}
+
+static void handle_scene_request(app_scene_req_t req)
+{
+    switch (req) {
+    case APP_SCENE_REQ_HOME:
+        scene_mgr_pop_to_root();
+        break;
+    case APP_SCENE_REQ_SELFTEST:
+        scene_mgr_pop_to_root();
+        (void)scene_mgr_push(app_selftest_get_scene());
+        break;
+    case APP_SCENE_REQ_WEB_PORTAL:
+        scene_mgr_pop_to_root();
+        (void)scene_mgr_push(app_web_portal_get_scene());
+        break;
+    case APP_SCENE_REQ_POP:
+        (void)scene_mgr_pop();
+        break;
+    case APP_SCENE_REQ_WEB_SELFTEST:
+        (void)lan_portal_start_selftest();
+        break;
+    default:
+        break;
+    }
+}
+
+static void update_status_rgb_led(int64_t now_us)
+{
+    if (!bsp_led_is_available()) {
+        return;
+    }
+    if (s_led_override) {
+        bsp_led_set_rgb(s_led_ovr_r, s_led_ovr_g, s_led_ovr_b);
+        return;
+    }
+
+    uint32_t tick50 = (uint32_t)(now_us / 50000LL);
+    size_t free_sram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    lan_portal_status_t lst;
+    lan_portal_get_status(&lst);
+    const char *scene_name = scene_mgr_get_active_name();
+
+    if (free_sram < 65536U || lst.state == LAN_PORTAL_ERROR) {
+        /* Red fast blink: low SRAM warning or portal error */
+        uint8_t v = ((tick50 / 3U) & 1U) ? 28U : 0U;
+        bsp_led_set_rgb(v, 0, 0);
+        return;
+    }
+
+    if (strcmp(scene_name, "web_portal") == 0) {
+        if (lst.state == LAN_PORTAL_STA_READY || lst.state == LAN_PORTAL_SOFTAP_READY) {
+            bsp_led_set_rgb(0, 22, 26);
+        } else {
+            uint8_t on = ((tick50 / 8U) & 1U);
+            bsp_led_set_rgb(0, on ? 20U : 2U, on ? 24U : 4U);
+        }
+        return;
+    }
+
+    switch (audio_engine_get_mode()) {
+    case AUDIO_MODE_BT_SPEAKER:
+        bsp_led_set_rgb(0, 8, 32);
+        return;
+    case AUDIO_MODE_LOCAL_STORY:
+        bsp_led_set_rgb(0, 26, 4);
+        return;
+    case AUDIO_MODE_VOICE_INTERACT:
+        bsp_led_set_rgb(30, 14, 0);
+        return;
+    default:
+        break;
+    }
+
+    if (strcmp(scene_name, "factory_selftest") == 0) {
+        bsp_led_set_rgb(20, 0, 26);
+        return;
+    }
+
+    /* Default IDLE / home_clock: soft blue breathing (b in 3..16) */
+    uint32_t ph = tick50 % 40U;
+    uint32_t tri = (ph < 20U) ? ph : (40U - ph);
+    uint8_t b = (uint8_t)(3U + (tri * 13U) / 20U);
+    bsp_led_set_rgb(0, 1, b);
+}
 
 static void ui_task(void *arg)
 {
@@ -32,11 +159,15 @@ static void ui_task(void *arg)
     bool last_wake = false;
     bool wake_long_fired = false;
     int64_t wake_down_us = 0;
+    bool last_boot = false;
+    bool boot_long_fired = false;
+    int64_t boot_down_us = 0;
     bool last_sel = false;
     bsp_joy_dir_t last_dir = BSP_JOY_CENTER;
 
     int64_t last_frame_us = esp_timer_get_time();
     int64_t last_log_us = last_frame_us;
+    int64_t last_led_us = 0;
     TickType_t last_wake_tick = xTaskGetTickCount();
 
     for (;;) {
@@ -79,6 +210,37 @@ static void ui_task(void *arg)
         }
         last_wake = inp.wake_pressed;
 
+        /* CoreBoard-1 onboard BOOT button (GPIO61):
+         * Short press: home_clock <-> factory_selftest
+         * Long press (>= 1200ms): toggle web_portal
+         */
+        if (inp.boot_pressed && !last_boot) {
+            boot_down_us = frame_start_us;
+            boot_long_fired = false;
+            ESP_LOGI(TAG, "KEY_EVENT: boot=DOWN");
+        } else if (inp.boot_pressed && !boot_long_fired &&
+                   (frame_start_us - boot_down_us) >= 1200000LL) {
+            boot_long_fired = true;
+            ESP_LOGI(TAG, "KEY_EVENT: boot=LONG");
+            if (strcmp(scene_mgr_get_active_name(), "web_portal") == 0) {
+                scene_mgr_pop_to_root();
+            } else {
+                scene_mgr_pop_to_root();
+                (void)scene_mgr_push(app_web_portal_get_scene());
+            }
+        } else if (!inp.boot_pressed && last_boot) {
+            ESP_LOGI(TAG, "KEY_EVENT: boot=UP");
+            if (!boot_long_fired) {
+                ESP_LOGI(TAG, "KEY_EVENT: boot=SHORT");
+                if (strcmp(scene_mgr_get_active_name(), "home_clock") == 0) {
+                    (void)scene_mgr_push(app_selftest_get_scene());
+                } else {
+                    scene_mgr_pop_to_root();
+                }
+            }
+        }
+        last_boot = inp.boot_pressed;
+
         if (inp.joy_sel_pressed != last_sel) {
             last_sel = inp.joy_sel_pressed;
             ESP_LOGI(TAG, "KEY_EVENT: joy_sel=%s", inp.joy_sel_pressed ? "DOWN" : "UP");
@@ -93,6 +255,12 @@ static void ui_task(void *arg)
             if (inp.joy_dir != BSP_JOY_CENTER) {
                 sticker_core_post_event(STV_EVT_JOY_DIR, inp.joy_dir, 0);
             }
+        }
+
+        /* Drain CLI scene control requests on ui_task */
+        app_scene_req_t sreq;
+        while (s_scene_req_q != NULL && xQueueReceive(s_scene_req_q, &sreq, 0) == pdTRUE) {
+            handle_scene_request(sreq);
         }
 
         /* Drain unified event bus into active scene */
@@ -117,11 +285,18 @@ static void ui_task(void *arg)
 
         disp_drv_swap_and_flush(render_us);
 
-        if (frame_start_us - last_log_us >= 1000000) {
+        if (frame_start_us - last_led_us >= 50000) {
+            last_led_us = frame_start_us;
+            update_status_rgb_led(frame_start_us);
+        }
+
+        if (s_telemetry_en &&
+            (frame_start_us - last_log_us) >= ((int64_t)s_telemetry_period_ms * 1000LL)) {
             last_log_us = frame_start_us;
             disp_stats_t st;
             disp_drv_get_stats(&st);
-            ESP_LOGI(TAG, "TELEMETRY: fps=%.1f render=%luus frames=%lu sd=%d f12=%s f16=%s sram=%uB psram=%uB",
+            ESP_LOGI(TAG,
+                     "TELEMETRY: fps=%.1f render=%luus frames=%lu sd=%d f12=%s f16=%s sram=%uB min_sram=%uB psram=%uB",
                      (double)st.fps,
                      (unsigned long)st.last_render_us,
                      (unsigned long)st.frame_count,
@@ -129,6 +304,7 @@ static void ui_task(void *arg)
                      pixel_font_is_from_sd(PIXEL_FONT_12) ? "SD" : "FB",
                      pixel_font_is_from_sd(PIXEL_FONT_16) ? "SD" : "FB",
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                     (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         }
 
@@ -151,13 +327,18 @@ void app_main(void)
     ESP_LOGI(TAG, "Flash: %lu MB | PSRAM: %u MB",
              (unsigned long)(flash_bytes / (1024U * 1024U)),
              (unsigned)(psram_bytes / (1024U * 1024U)));
-    ESP_LOGI(TAG, "Free Internal SRAM: %u B | Free PSRAM: %u B",
+    ESP_LOGI(TAG, "Free Internal SRAM: %u B (min=%u B) | Free PSRAM: %u B",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     ESP_LOGI(TAG, "========================================");
 
+    s_scene_req_q = xQueueCreate(8, sizeof(app_scene_req_t));
+    ESP_ERROR_CHECK(s_scene_req_q != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
     ESP_ERROR_CHECK(sticker_core_init());
     ESP_ERROR_CHECK(bsp_board_init());
+    ESP_ERROR_CHECK(bsp_led_init());
     ESP_ERROR_CHECK(bsp_input_init());
     ESP_ERROR_CHECK(bsp_power_init());
     (void)bsp_sdcard_mount();
@@ -186,4 +367,6 @@ void app_main(void)
         NULL,
         0 /* Core 0 hard-pinned */
     );
+
+    ESP_ERROR_CHECK(dev_cli_start());
 }

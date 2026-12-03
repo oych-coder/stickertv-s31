@@ -5,11 +5,13 @@ idf_component_register(
         "src/bsp_power.c"
         "src/bsp_sdcard.c"
         "src/bsp_audio.c"
+        "src/bsp_led.c"
     INCLUDE_DIRS
         "include"
     REQUIRES
         esp_driver_gpio
         esp_driver_ledc
+        esp_driver_rmt
         esp_driver_spi
         esp_driver_sdmmc
         esp_adc

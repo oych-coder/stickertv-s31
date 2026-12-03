@@ -66,6 +66,14 @@ size_t heap_caps_get_free_size(uint32_t caps)
     return 320U * 1024U;
 }
 
+size_t heap_caps_get_minimum_free_size(uint32_t caps)
+{
+    if (caps & MALLOC_CAP_SPIRAM) {
+        return 14U * 1024U * 1024U;
+    }
+    return 280U * 1024U;
+}
+
 bool esp_psram_is_initialized(void)
 {
     return true;

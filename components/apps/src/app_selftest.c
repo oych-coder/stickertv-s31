@@ -76,9 +76,10 @@ static void st_on_render(void *ctx, uint16_t *fb)
              (double)st.fps, (unsigned long)st.last_render_us);
     pixel_font_draw_text_clip(fb, 8, 29, 112, line, GFX_COLOR_CYAN, 1);
 
-    snprintf(line, sizeof(line), "RAM:%uK PS:%uK",
+    snprintf(line, sizeof(line), "RAM:%u/%uK P:%uM",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024U),
-             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024U));
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024U),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / (1024U * 1024U)));
     pixel_font_draw_text_clip(fb, 8, 42, 112, line, GFX_COLOR_GREEN, 1);
 
     snprintf(line, sizeof(line), "SD:%s F12:%s F16:%s",
@@ -96,9 +97,9 @@ static void st_on_render(void *ctx, uint16_t *fb)
     pixel_font_draw_text_clip(fb, 8, 70, 112, line,
                               (active_key == BSP_KEY_NONE) ? GFX_COLOR_WHITE : GFX_COLOR_YELLOW, 1);
 
-    /* ADKEY voltage gauge bar (0..3300 mV) */
+    /* ADKEY voltage gauge bar (0..2000 mV S31 ADC1 0dB full scale) */
     gfx_draw_rect(fb, 8, 81, 112, 8, GFX_COLOR_GRAY);
-    int bar_w = (s_st_ctx.input.adkey_mv * 110) / 3300;
+    int bar_w = (s_st_ctx.input.adkey_mv * 110) / 2000;
     if (bar_w < 0) bar_w = 0;
     if (bar_w > 110) bar_w = 110;
     gfx_fill_rect(fb, 9, 82, bar_w, 6, GFX_COLOR_YELLOW);

@@ -35,4 +35,40 @@ menu "StickerTV-S31 Hardware Target"
             bool "External / Production ES8388 Dual-Diff AEC (Gate 2)"
     endchoice
 
+    config STICKERTV_INPUT_ADKEY_ENABLE
+        bool "Enable 6-key ADKEY ADC sampling (GPIO43)"
+        default n if STICKERTV_TARGET_S31_COREBOARD
+        default y
+        help
+            Disable on bare CoreBoard-1 without an external resistor ladder so
+            floating GPIO43 never triggers phantom key presses.
+
+    config STICKERTV_INPUT_JOY_ENABLE
+        bool "Enable analog 2-axis joystick ADC sampling"
+        default n if STICKERTV_TARGET_S31_COREBOARD
+        default y
+        help
+            Disable on CoreBoard-1 when no analog joystick is attached to ADC1.
+
+    config STICKERTV_ONBOARD_BOOT_KEY
+        bool "Enable onboard BOOT button (GPIO61) as test key"
+        default y if STICKERTV_TARGET_S31_COREBOARD
+        default n
+        help
+            Reuse onboard BOOT button (GPIO61) after reset for zero-peripheral control.
+
+    config STICKERTV_ONBOARD_RGB_LED
+        bool "Enable onboard WS2812 RGB status LED (GPIO60)"
+        default y if STICKERTV_TARGET_S31_COREBOARD
+        default n
+        help
+            Drive onboard addressable RGB LED (GPIO60) via RMT for headless status feedback.
+
+    config STICKERTV_DEV_CLI_ENABLE
+        bool "Enable interactive serial debug & virtual-key CLI"
+        default y
+        help
+            Enable low-priority serial CLI on Core 0 for virtual keys, mode switching,
+            runtime log control, and memory/task inspection.
+
 endmenu

@@ -23,6 +23,9 @@ struct scene_s {
 esp_err_t scene_mgr_init(void);
 esp_err_t scene_mgr_push(const scene_t *scene);
 esp_err_t scene_mgr_pop(void);
+void scene_mgr_pop_to_root(void);
+const char *scene_mgr_get_active_name(void);
+int scene_mgr_get_depth(void);
 void scene_mgr_dispatch_event(int evt_type, int evt_arg);
 void scene_mgr_tick(uint32_t dt_ms, uint16_t *fb);
 

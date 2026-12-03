@@ -51,6 +51,7 @@ void sim_bsp_set_input(bsp_key_id_t adkey, bsp_joy_dir_t joy_dir, bool wake, boo
     s_input.joy_y_mv = (joy_dir == BSP_JOY_DOWN) ? 200 : (joy_dir == BSP_JOY_UP) ? 1600 : 900;
     s_input.wake_pressed = wake;
     s_input.joy_sel_pressed = joy_sel;
+    s_input.boot_pressed = false;
 }
 
 void sim_bsp_cycle_battery(void)

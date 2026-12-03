@@ -6,6 +6,7 @@
 
 static const char *TAG = "bsp_input";
 
+#if CONFIG_STICKERTV_INPUT_ADKEY_ENABLE
 static bsp_key_id_t s_stable_adkey = BSP_KEY_NONE;
 static bsp_key_id_t s_candidate_adkey = BSP_KEY_NONE;
 static uint8_t s_adkey_cnt = 0;
@@ -30,9 +31,11 @@ static bsp_key_id_t decode_adkey_mv(int mv)
     }
     return BSP_KEY_NONE;
 }
+#endif
 
 esp_err_t bsp_input_init(void)
 {
+#if CONFIG_STICKERTV_INPUT_ADKEY_ENABLE || (BSP_HAS_ANALOG_JOY && CONFIG_STICKERTV_INPUT_JOY_ENABLE)
     ESP_ERROR_CHECK(bsp_adc1_init());
     adc_oneshot_unit_handle_t adc = bsp_adc1_get_handle();
 
@@ -40,14 +43,24 @@ esp_err_t bsp_input_init(void)
         .atten = ADC_ATTEN_DB_0,
         .bitwidth = ADC_BITWIDTH_DEFAULT,
     };
+#if CONFIG_STICKERTV_INPUT_ADKEY_ENABLE
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc, BSP_ADC_ADKEY_CH, &ch_cfg));
-#if BSP_HAS_ANALOG_JOY
+#endif
+#if BSP_HAS_ANALOG_JOY && CONFIG_STICKERTV_INPUT_JOY_ENABLE
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc, BSP_ADC_JOY_HORZ_CH, &ch_cfg));
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc, BSP_ADC_JOY_VERT_CH, &ch_cfg));
 #endif
+#endif /* ADC1 channels enabled */
+
+    uint64_t btn_mask = (1ULL << BSP_PIN_KEY_WAKE) | (1ULL << BSP_PIN_JOY_SEL);
+#if CONFIG_STICKERTV_ONBOARD_BOOT_KEY
+    if (BSP_PIN_KEY_BOOT != GPIO_NUM_NC) {
+        btn_mask |= (1ULL << BSP_PIN_KEY_BOOT);
+    }
+#endif
 
     gpio_config_t btn_cfg = {
-        .pin_bit_mask = (1ULL << BSP_PIN_KEY_WAKE) | (1ULL << BSP_PIN_JOY_SEL),
+        .pin_bit_mask = btn_mask,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -55,8 +68,24 @@ esp_err_t bsp_input_init(void)
     };
     ESP_ERROR_CHECK(gpio_config(&btn_cfg));
 
-    ESP_LOGI(TAG, "Input initialized (ADKEY=GPIO%d, WAKE=GPIO%d, JOY_SEL=GPIO%d, analog_joy=%d)",
-             (int)BSP_PIN_ADKEY_ADC, (int)BSP_PIN_KEY_WAKE, (int)BSP_PIN_JOY_SEL, BSP_HAS_ANALOG_JOY);
+    ESP_LOGI(TAG, "Input initialized (adkey_en=%d boot_key=%d WAKE=GPIO%d JOY_SEL=GPIO%d analog_joy=%d)",
+#if CONFIG_STICKERTV_INPUT_ADKEY_ENABLE
+             1,
+#else
+             0,
+#endif
+#if CONFIG_STICKERTV_ONBOARD_BOOT_KEY
+             (BSP_PIN_KEY_BOOT != GPIO_NUM_NC) ? 1 : 0,
+#else
+             0,
+#endif
+             (int)BSP_PIN_KEY_WAKE, (int)BSP_PIN_JOY_SEL,
+#if BSP_HAS_ANALOG_JOY && CONFIG_STICKERTV_INPUT_JOY_ENABLE
+             1
+#else
+             0
+#endif
+             );
     return ESP_OK;
 }
 
@@ -66,6 +95,7 @@ esp_err_t bsp_input_sample(bsp_input_state_t *out)
         return ESP_ERR_INVALID_ARG;
     }
 
+#if CONFIG_STICKERTV_INPUT_ADKEY_ENABLE
     int mv = 1800;
     if (bsp_adc1_read_mv(BSP_ADC_ADKEY_CH, &mv) == ESP_OK) {
         out->adkey_mv = mv;
@@ -86,8 +116,12 @@ esp_err_t bsp_input_sample(bsp_input_state_t *out)
         s_adkey_cnt = 1;
     }
     out->adkey_id = s_stable_adkey;
+#else
+    out->adkey_mv = 1800;
+    out->adkey_id = BSP_KEY_NONE;
+#endif
 
-#if BSP_HAS_ANALOG_JOY
+#if BSP_HAS_ANALOG_JOY && CONFIG_STICKERTV_INPUT_JOY_ENABLE
     int jx = 900;
     int jy = 900;
     (void)bsp_adc1_read_mv(BSP_ADC_JOY_HORZ_CH, &jx);
@@ -115,6 +149,11 @@ esp_err_t bsp_input_sample(bsp_input_state_t *out)
 
     out->wake_pressed = (gpio_get_level(BSP_PIN_KEY_WAKE) == 0);
     out->joy_sel_pressed = (gpio_get_level(BSP_PIN_JOY_SEL) == 0);
+#if CONFIG_STICKERTV_ONBOARD_BOOT_KEY
+    out->boot_pressed = (BSP_PIN_KEY_BOOT != GPIO_NUM_NC) && (gpio_get_level(BSP_PIN_KEY_BOOT) == 0);
+#else
+    out->boot_pressed = false;
+#endif
     return ESP_OK;
 }
 
