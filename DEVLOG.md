@@ -10,15 +10,31 @@
 | 维度 | 当前状态 |
 | :--- | :--- |
 | **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`esp-emu` v1.3.0 L1 SIL 虚拟在环流水线已接入并通过验证 ✅；`Phase 0.2` 待接 CoreBoard-1 真机首刷（见 [STEP.md](./STEP.md)） |
-| **最新基线 Commit** | `feat(tools): integrate esp-emulator v1.3.0 SIL runner into hil_smoke`（基于 `258e8ae`） |
+| **最新基线 Commit** | `feat(tools): add WSL2 native esp-emu backend and cross-boundary GDB triage`（基于 `cb5e4ca`） |
 | **工具链与目标** | `ESP-IDF v6.1.1` / `esp32s31`（宿主机已清理旧版 `v5.4.0`/`v6.0.3`，EIM / 环境变量 / VS Code / `esp-idf` MCP 已统一至 `v6.1.1`；CoreBoard-1 默认开启板载 ES8311 + BOOT 键 + RGB LED） |
 | **固件体积基线** | `total_size = 1,449,502 B`（`Flash used = 1,244,566 B`），`DIRAM used = 251,736 B / free = 252,008 B`（见 [tools/size_baseline.json](./tools/size_baseline.json)） |
-| **SIL 虚拟实测基线** | `esp-emu` v1.3.0 WASM：`Flash=16 MB`, `PSRAM=16 MB (16,772,528 B free)`；空闲 `sram_free=254,151 B / sram_min=185,208 B`；5 轮模式切换 `delta=0 B`；SoftAP 开启时 `sram_min=107,396 B` |
+| **SIL 虚拟实测基线** | `esp-emu` v1.3.0（WSL2 `Ubuntu-24.04` 原生 + WASM 兜底）：`Flash=16 MB`, `PSRAM=16 MB (16,772,528 B free)`；空闲 `sram_free=254,151 B / sram_min=185,208 B`；5 轮模式切换 `delta=0 B`；SoftAP 开启时 `sram_min=107,396 B`；Windows `riscv32-esp-elf-gdb` ↔ WSL2 `--gdb 3333` 已通 |
 | **真机实测基线** | 待真机首刷实测（将在 `Phase 0.2` 完成后填入本表与 `STEP.md`） |
 
 ---
 
 ## 历史变更与架构决策记录（倒序）
+
+### `[2026-12-04] 落地 WSL2 (E:\WSL\Ubuntu) + 原生 esp-emu v1.3.0 并打通跨边界 GDB`
+
+- **背景（Why）**：在评估 WSL / Docker / Cargo 安装方案后（`C:` 仅余空间有限、`E:` 余 280+ GB、Windows 侧已配齐 `ESP-IDF v6.1.1`），按“方案 1”在 `E:\WSL\Ubuntu` 部署 WSL2 `Ubuntu-24.04` 与原生 Linux `esp-emu` v1.3.0，解锁比 WASM 快 2~5× 的执行速度及 `--gdb` / `--i2s-wav` / `--trace` 能力。
+- **核心变更（What）**：
+  - 宿主机 `wsl_update_x64.msi`（内核 `5.10.16`）就位后，直接从 `E:\WSL\tmp\ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz` 导入 `Ubuntu-24.04` 至 `E:\WSL\Ubuntu\ext4.vhdx`（`VERSION 2`，`C:` 零膨胀），并将 `esp-emu` v1.3.0 安装至 `/usr/local/bin/esp-emu`。
+  - 更新 [tools/hil_smoke.py](./tools/hil_smoke.py)：新增 `wsl` 后端（`--emu-backend {auto,native,wsl,wasm}`，Windows 下 `auto` 优先走 WSL 原生 `esp-emu`）、`_win_to_wsl_path()`、兼容 32 位 Python WOW64 的 `_find_wsl_exe()`（`Sysnative\wsl.exe`）及基于 `python3` pidfile 的精确进程退出清理（零残留进程）。
+  - 同步更新 [AGENTS.md](./AGENTS.md)、[.agents/skills/stickertv-debug-triage/SKILL.md](./.agents/skills/stickertv-debug-triage/SKILL.md) 与 [PLAN.md](./PLAN.md)。
+- **关键坑点记录（Notes）**：
+  - Windows `wsl.exe -- sh -c 'pidf="$1"; ...'` 会剥离引号并吞掉 `$1`；改用 `wsl.exe -- python3 -c ...`（无引号空格冲突）+ `os.execvp()` 写入 pidfile，保证 `SubprocessSerialTransport.close()` 彻底终止 Linux 侧 `esp-emu`。
+  - `esp-emu --gdb 3333` 为单次 accept 调试桩且仅支持软件断点（`break`）；连接前不可先做端口 TCP 探测，否则会消耗监听连接。
+- **验证结果（Verified）**：
+  - Windows `riscv32-esp-elf-gdb` 直连 `127.0.0.1:3333`：`info registers pc sp`、`info threads`（识别双核 `CPU#0`/`CPU#1`）、`break app_main` + `continue` + `bt 5`（源码级栈回溯到 `main/app_main.c:345`）全部 PASS。
+  - `python tools/hil_smoke.py --dry-run`（5/5 PASS）、`python tools/hil_smoke.py --emu --emu-backend wsl --idle-secs 5 --stress-modes 5`（**PASS**，`delta=0 B`，退出后 `pgrep esp-emu` 零残留）、`python tools/hil_smoke.py --emu --idle-secs 2 --stress-modes 2`（自动选中 `wsl` **PASS**）以及 `python tools/pre_check.py --check-size`（0 违规，DIRAM/Flash `delta=+0 B`）全部通过。
+
+---
 
 ### `[2026-12-04] 清理宿主机旧版 ESP-IDF（v5.4.0 / v6.0.3）并统一 v6.1.1 环境与 MCP 配置`
 

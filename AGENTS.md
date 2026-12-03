@@ -87,7 +87,7 @@ StickerTV_S31/
 ## 5. 三层验证工作流（L0 `sim_pc` → L1 `esp-emu` SIL → L2 真机 HIL）
 
 - **L0 UI 与核心离线玩法（`sim_pc`）**：在 `sim_pc/`（PC 端 SDL2 模拟器）60fps 闭环验证，要求 **6 键 + 摇杆 100% 独立可玩**，支持无头截图回归。
-- **L1 固件系统级虚拟在环（`esp-emu` SIL）**：通过 `python tools/hil_smoke.py --emu` 运行原生编译的 `build/merged-binary.bin`（`esp32s31` Mask ROM → Bootloader → 16MB Flash/PSRAM → 双核调度），零硬件抢占完成启动自检、任务/内存水位趋势、4 态模式切换回归与 ELF 符号化异常捕获。Windows 宿主默认通过 Node.js + WASM 运行器（[tools/esp_emu_wasm.mjs](./tools/esp_emu_wasm.mjs)），Linux/macOS/WSL/CI 自动优先调用原生 `esp-emu` CLI（支持 `--gdb` / `--trace` / `--i2s-wav`）。**严禁为迁就模拟器而在 `main/` 或 `components/` 中植入 `#ifdef EMU` 魔改分支**。
+- **L1 固件系统级虚拟在环（`esp-emu` SIL）**：通过 `python tools/hil_smoke.py --emu` 运行原生编译的 `build/merged-binary.bin`（`esp32s31` Mask ROM → Bootloader → 16MB Flash/PSRAM → 双核调度），零硬件抢占完成启动自检、任务/内存水位趋势、4 态模式切换回归与 ELF 符号化异常捕获。Windows 宿主默认自动优先调用 WSL2 内原生 Linux `esp-emu` CLI（`--emu-backend wsl`，支持 `--gdb` / `--trace` / `--i2s-wav`），无 WSL 时自动回退至 Node.js + WASM 运行器（[tools/esp_emu_wasm.mjs](./tools/esp_emu_wasm.mjs)）；Linux/macOS/CI 直接调用原生 `esp-emu` CLI。**严禁为迁就模拟器而在 `main/` 或 `components/` 中植入 `#ifdef EMU` 魔改分支**。
 - **L2 真机在环（`CoreBoard-1` HIL）**：蓝牙 Classic A2DP/AVRCP 推歌歌词、硬件 ASRC、ES8311/ES8388 真实声学与 AEC、ST7735S 60fps DMA 刷屏、ADC1 0dB 分压标定与 J5 功耗实测，在 `ESP32-S31-Function-CoreBoard-1` 上按 **闸口 1（板载 ES8311 跑 A2DP/AVRCP）→ 闸口 2（外接 ES8388 跑硬件 AEC + 模式切换压测）** 推进。
 
 ---

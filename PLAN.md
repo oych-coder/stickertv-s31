@@ -24,7 +24,7 @@
 | :--- | :--- | :--- |
 | **固件编译链路** | 已通 | ESP-IDF v6.1.1（`esp32s31`）已编出 `build/StickerTV-S31.bin`（约 `1.45 MB` / `total_size=1,449,502 B`，`DIRAM used=251,736 B / free=252,008 B`），对照 `partitions.csv` 的双 4 MB OTA 分区（`ota_0` / `ota_1`）、`model`（4 MB）、`www`（3.8125 MB）与末尾 `coredump`（64 KB）分区裕量充足 |
 | **PC 模拟器** | 已通 | `sim_pc/build/stickertv_sim.exe` 已跑通编译及无头截图冒烟（`smoke_home.png`） |
-| **SIL 虚拟在环** | 已通 | 接入 `espressif/esp-emulator` v1.3.0（Windows 通过 `tools/esp_emu_wasm.mjs` 无头运行器，Linux/CI 自动切原生 `esp-emu`）；`python tools/hil_smoke.py --emu --idle-secs 5 --stress-modes 5` 已在 `build/merged-binary.bin`（16 MB Flash + 16 MB PSRAM）全项 PASS |
+| **SIL 虚拟在环** | 已通 | 接入 `espressif/esp-emulator` v1.3.0（Windows 默认自动走 `WSL2 Ubuntu-24.04` 原生 `esp-emu` `--emu-backend wsl`，支持 `--gdb`/`--i2s-wav`/`--trace`，无 WSL 时回退 `tools/esp_emu_wasm.mjs`）；`python tools/hil_smoke.py --emu --idle-secs 5 --stress-modes 5` 已在 `build/merged-binary.bin`（16 MB Flash + 16 MB PSRAM）全项 PASS |
 | **双目标 BSP 隔离** | 已搭建 | `components/bsp/Kconfig.projbuild` 已隔离 `STICKERTV_TARGET_S31_COREBOARD` / `STICKERTV_TARGET_S31_MINITOO_V1` 与 `ES8311` / `ES8388` 选择 |
 | **S31 基础外设驱动** | 已落地 | ADC1 `0 dB` + `adc_cali_create_scheme_line_fitting()` + `adc_cali_chan_raw_to_voltage()`、4-bit SDMMC Slot 0（`GPIO20~25`）、ST7735S `esp_lcd` SPI DMA、64B 对齐 `2×40 KB` Ping-Pong 双缓冲 |
 | **资源与机载 Web** | 已成型 | `sticker_core`（NVS 进度 + TF 卡 JSON/资产索引 + 内置兜底资源）、`lan_portal`（14 个 REST API + 流式 OTA）与 `web_portal`（`index.html.gz` 约 36 KB）均已就位 |

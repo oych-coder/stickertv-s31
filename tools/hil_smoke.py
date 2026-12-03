@@ -192,10 +192,16 @@ class PySerialTransport:
 
 
 class SubprocessSerialTransport:
-    """SerialTransport backed by an `esp-emu` (native or Node.js WASM) subprocess."""
+    """SerialTransport backed by an `esp-emu` (native, WSL, or Node.js WASM) subprocess."""
 
-    def __init__(self, cmd: List[str], cwd: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        cmd: List[str],
+        cwd: Optional[Path] = None,
+        on_close: Optional[Callable[[], None]] = None,
+    ) -> None:
         self._cmd = cmd
+        self._on_close = on_close
         self._rx_queue: queue.Queue[bytes] = queue.Queue()
         self._closing = False
         self._eof = False
@@ -281,6 +287,11 @@ class SubprocessSerialTransport:
             except OSError:
                 pass
         self._reader.join(timeout=1.0)
+        if self._on_close is not None:
+            try:
+                self._on_close()
+            except Exception:
+                pass
 
 
 def ensure_merged_firmware(firmware_path: Path, build_dir: Path = Path("build")) -> Path:
@@ -344,28 +355,130 @@ def ensure_merged_firmware(firmware_path: Path, build_dir: Path = Path("build"))
     return firmware_path
 
 
-def resolve_emu_command(
+def _win_to_wsl_path(path: Path) -> str:
+    """Convert a Windows path like `D:\\Project\\foo` to `/mnt/d/Project/foo`."""
+    resolved = path.resolve()
+    drive = resolved.drive.rstrip(":").lower()
+    if drive and len(drive) == 1:
+        rest = resolved.as_posix().split(":", 1)[-1].lstrip("/")
+        return f"/mnt/{drive}/{rest}" if rest else f"/mnt/{drive}"
+    return resolved.as_posix()
+
+
+def _find_wsl_exe() -> Optional[str]:
+    """Locate `wsl.exe` cleanly even when running under 32-bit Python on 64-bit Windows."""
+    if os.name != "nt":
+        return None
+    found = shutil.which("wsl")
+    if found:
+        return found
+    for candidate in (r"C:\Windows\Sysnative\wsl.exe", r"C:\Windows\System32\wsl.exe"):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _find_wsl_esp_emu() -> Optional[Tuple[str, str]]:
+    """Return `(wsl_exe, linux_esp_emu_path)` if WSL default distro has `esp-emu` installed."""
+    wsl_exe = _find_wsl_exe()
+    if not wsl_exe:
+        return None
+    try:
+        proc = subprocess.run(
+            [wsl_exe, "--", "sh", "-lc", "command -v esp-emu"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    emu_path = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+    if not emu_path:
+        return None
+    return wsl_exe, emu_path
+
+
+def resolve_emu_launch(
     backend: str,
     emu_bin: Optional[Path],
     firmware_path: Path,
     elf_path: Optional[Path],
     repo_root: Optional[Path] = None,
-) -> Tuple[str, List[str]]:
-    """Resolve emulator subprocess command (`native` or `wasm`)."""
+) -> Tuple[str, List[str], Optional[Callable[[], None]]]:
+    """Resolve emulator subprocess `(backend_name, cmd, on_close)`."""
     root = repo_root if repo_root is not None else Path(__file__).resolve().parent.parent
     wasm_wrapper = root / "tools" / "esp_emu_wasm.mjs"
     wasm_bin = root / "tools" / "cache" / "esp-emu-wasm" / "www" / "pkg" / "esp_emu_bg.wasm"
 
     selected = backend
     native_exe: Optional[str] = str(emu_bin) if emu_bin is not None else shutil.which("esp-emu")
+    wsl_info: Optional[Tuple[str, str]] = None
 
     if selected == "auto":
-        selected = "native" if native_exe else "wasm"
+        if native_exe:
+            selected = "native"
+        else:
+            wsl_info = _find_wsl_esp_emu()
+            selected = "wsl" if wsl_info is not None else "wasm"
+
+    on_close: Optional[Callable[[], None]] = None
 
     if selected == "native":
         if not native_exe:
             raise RuntimeError("`esp-emu` binary not found in PATH and --emu-bin not specified")
         cmd = [native_exe, "--chip", "esp32s31", "--firmware", str(firmware_path)]
+        if elf_path is not None and elf_path.exists():
+            cmd.extend(["--elf", str(elf_path)])
+    elif selected == "wsl":
+        if wsl_info is None:
+            wsl_info = _find_wsl_esp_emu()
+        if wsl_info is None:
+            raise RuntimeError(
+                "WSL2 `esp-emu` not found. Ensure WSL2 distro is installed and `/usr/local/bin/esp-emu` is in PATH."
+            )
+        wsl_exe, wsl_emu_bin = wsl_info
+        pidfile = f"/tmp/esp_emu_sil_{os.getpid()}_{int(time.time() * 1000)}.pid"
+        cmd = [
+            wsl_exe,
+            "--",
+            "python3",
+            "-c",
+            "import os,sys;open(sys.argv[1],'w').write(str(os.getpid()));os.execvp(sys.argv[2],sys.argv[2:])",
+            pidfile,
+            wsl_emu_bin,
+            "--chip",
+            "esp32s31",
+            "--firmware",
+            _win_to_wsl_path(firmware_path),
+        ]
+        if elf_path is not None and elf_path.exists():
+            cmd.extend(["--elf", _win_to_wsl_path(elf_path)])
+
+        def _cleanup_wsl_emu() -> None:
+            cleanup_py = (
+                "import os,signal,sys,time\n"
+                "p=sys.argv[1]\n"
+                "if os.path.exists(p):\n"
+                "    pid=int(open(p).read().strip())\n"
+                "    try: os.remove(p)\n"
+                "    except OSError: pass\n"
+                "    for sig in (signal.SIGTERM, signal.SIGKILL):\n"
+                "        try: os.kill(pid, sig)\n"
+                "        except ProcessLookupError: break\n"
+                "        time.sleep(0.1)\n"
+            )
+            try:
+                subprocess.run(
+                    [wsl_exe, "--", "python3", "-c", cleanup_py, pidfile],
+                    capture_output=True,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+        on_close = _cleanup_wsl_emu
     elif selected == "wasm":
         node_exe = shutil.which("node")
         if not node_exe:
@@ -378,11 +491,23 @@ def resolve_emu_command(
                 f"Run `node {wasm_wrapper} --install-hint` for download instructions."
             )
         cmd = [node_exe, str(wasm_wrapper), "--chip", "esp32s31", "--firmware", str(firmware_path)]
+        if elf_path is not None and elf_path.exists():
+            cmd.extend(["--elf", str(elf_path)])
     else:
         raise RuntimeError(f"Unsupported --emu-backend '{backend}'")
 
-    if elf_path is not None and elf_path.exists():
-        cmd.extend(["--elf", str(elf_path)])
+    return selected, cmd, on_close
+
+
+def resolve_emu_command(
+    backend: str,
+    emu_bin: Optional[Path],
+    firmware_path: Path,
+    elf_path: Optional[Path],
+    repo_root: Optional[Path] = None,
+) -> Tuple[str, List[str]]:
+    """Resolve emulator subprocess command (`native`, `wsl`, or `wasm`)."""
+    selected, cmd, _ = resolve_emu_launch(backend, emu_bin, firmware_path, elf_path, repo_root)
     return selected, cmd
 
 
@@ -924,6 +1049,8 @@ def run_dry_run_self_tests() -> int:
         tp5.close()
     boot_chk = next(c for c in r5["checks"] if c["name"] == "boot_banner")
     assert r5["overall_passed"] is True and boot_chk["passed"] is True, f"Case 5 should pass: {r5}"
+    if os.name == "nt":
+        assert _win_to_wsl_path(Path(r"D:\Project\StickerTV_S31\build\merged.bin")) == "/mnt/d/Project/StickerTV_S31/build/merged.bin"
 
     print("\n[DRY-RUN] ALL 5 SYNTHETIC VERDICT SELF-TESTS PASSED!")
     return 0
@@ -955,9 +1082,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--emu", action="store_true", help="Run against esp-emu SIL instead of hardware serial port")
     parser.add_argument(
         "--emu-backend",
-        choices=["auto", "native", "wasm"],
+        choices=["auto", "native", "wsl", "wasm"],
         default="auto",
-        help="Emulator backend for --emu (default: auto -> native esp-emu if in PATH, else Node.js WASM)",
+        help="Emulator backend for --emu (default: auto -> native, then WSL esp-emu, else Node.js WASM)",
     )
     parser.add_argument("--emu-bin", type=Path, help="Explicit path to native esp-emu binary")
     parser.add_argument(
@@ -1020,7 +1147,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.emu:
             fw_path = ensure_merged_firmware(args.firmware)
-            backend_name, emu_cmd = resolve_emu_command(
+            backend_name, emu_cmd, on_close = resolve_emu_launch(
                 backend=args.emu_backend,
                 emu_bin=args.emu_bin,
                 firmware_path=fw_path,
@@ -1028,7 +1155,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
             args.emu_backend = backend_name
             print(f"[INFO] Starting SIL emulator ({backend_name}): {' '.join(emu_cmd)}")
-            transport: SerialTransport = SubprocessSerialTransport(emu_cmd)
+            transport: SerialTransport = SubprocessSerialTransport(emu_cmd, on_close=on_close)
         else:
             transport = PySerialTransport(args.port, args.baud, args.timeout)
     except RuntimeError as exc:

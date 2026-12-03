@@ -33,16 +33,19 @@ description: >-
 - **运行态不停机观测**（不打断 Wi-Fi/BT 时序）：通过 OpenOCD RISC-V System Bus Access 执行 `mdw <addr> <count>` 直读 RAM/寄存器。
 
 ## 无硬件 SIL 快速取证（`esp-emu`）
-1. **ELF 符号化异常拦截（Windows / Linux / macOS 通用）**：加载 `build/StickerTV-S31.elf` 后，`esp-emu` 会在 `esp_panic_handler` / `abort` / `esp_system_abort` 入口自动停机并输出完整寄存器与符号化调用栈（`fault_report()`）：
+1. **ELF 符号化异常拦截（WSL2 原生 / WASM 通用）**：加载 `build/StickerTV-S31.elf` 后，`esp-emu` 会在 `esp_panic_handler` / `abort` / `esp_system_abort` 入口自动停机并输出完整寄存器与符号化调用栈（`fault_report()`）：
    ```powershell
-   node tools/esp_emu_wasm.mjs --chip esp32s31 --firmware build/merged-binary.bin --elf build/StickerTV-S31.elf --timeout 20
    python tools/hil_smoke.py --emu --idle-secs 5 --stress-modes 5 --log-file build/sil.log --json-report build/sil.json
+   node tools/esp_emu_wasm.mjs --chip esp32s31 --firmware build/merged-binary.bin --elf build/StickerTV-S31.elf --timeout 20
    ```
-2. **无物理 USB-JTAG 的 GDB 调试（Linux / macOS / WSL / CI 原生 `esp-emu`）**：当手头无开发板或需复现早期启动/死锁时，使用原生 `esp-emu` 拉起 GDB Server（替代 OpenOCD）：
-   ```bash
-   esp-emu --chip esp32s31 --firmware build/merged-binary.bin --elf build/StickerTV-S31.elf --gdb 3333 --gdb-halt
-   # 另开终端用 riscv32-esp-elf-gdb build/StickerTV-S31.elf -ex "target extended-remote :3333"
+2. **Windows ↔ WSL2 无物理 USB-JTAG 跨边界 GDB 调试**（需提前在 `.wslconfig` 开启 `localhostForwarding=true`）：
+   ```powershell
+   # 终端 1（拉起 WSL2 内原生 esp-emu GDB Server，停在 Reset Vector）：
+   wsl -d Ubuntu-24.04 -- /usr/local/bin/esp-emu --chip esp32s31 --firmware /mnt/d/Project/DIY_Project/09_esp32/StickerTV_S31/build/merged-binary.bin --elf /mnt/d/Project/DIY_Project/09_esp32/StickerTV_S31/build/StickerTV-S31.elf --gdb 3333 --gdb-halt
+   # 终端 2（激活 ESP-IDF v6.1.1 后，用 Windows 侧 riscv32-esp-elf-gdb 直连 127.0.0.1:3333，使用软件断点 break）：
+   riscv32-esp-elf-gdb build/StickerTV-S31.elf -ex "target remote 127.0.0.1:3333" -ex "break app_main" -ex "continue"
    ```
+   *(注：探测或抢占连接会消耗单次 GDB stub accept，勿先做端口探测再连 GDB；断点请使用软件断点 `break` 而非 `hbreak`。)*
 
 ## L3：闭源 `.a` 静态库黑盒破译层
 1. **L3a（零额外工具，默认优先）**：用工具链自带符号与反汇编定位崩溃上下文（区分应用层传入空指针/越界/ISR 阻塞误用 vs SDK 内部缺陷）：
