@@ -9,8 +9,8 @@
 
 | 维度 | 当前状态 |
 | :--- | :--- |
-| **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`Phase 0.2` CoreBoard-1 真机首刷冒烟就绪（见 [STEP.md](./STEP.md)） |
-| **最新基线 Commit** | `35235f4`（`chore(p0): add Flash CoreDump, boot diagnostics, S31 pre_check size gate, and triage skill`） |
+| **当前阶段** | `Phase 0.1` 软件与工程门禁已完结 ✅；`Phase 0.2` 无板卡前置全量验证（9/9）已通过 ✅，待补齐本地 `.vscode/` 配置并接 CoreBoard-1 真机首刷（见 [STEP.md](./STEP.md)） |
+| **最新基线 Commit** | `258e8ae`（`docs: consolidate root markdown docs into SSOT layout and add DEVLOG`） |
 | **工具链与目标** | `ESP-IDF v6.1.1` / `esp32s31`（CoreBoard-1 默认开启板载 ES8311 + BOOT 键 + RGB LED） |
 | **固件体积基线** | `total_size = 1,449,502 B`（`Flash used = 1,244,566 B`），`DIRAM used = 251,736 B / free = 252,008 B`（见 [tools/size_baseline.json](./tools/size_baseline.json)） |
 | **真机实测基线** | 待真机首刷实测（将在 `Phase 0.2` 完成后填入本表与 `STEP.md`） |
@@ -18,6 +18,30 @@
 ---
 
 ## 历史变更与架构决策记录（倒序）
+
+### `[2026-12-03] VS Code UI 插件（编译/调试/烧录）环境核查与无板卡前置全量验证`
+
+- **背景（Why）**：在 CoreBoard-1 实机接线前，确认当前 VS Code UI 插件（`espressif.esp-idf-extension@2.3.0`）是否支持常规人工编译、OpenOCD/GDB 调试与串口烧录，并完成全部不依赖硬件板卡的前置验证工作。
+- **VS Code UI 环境核查结论（Audit）**：
+  - 底层工具链（`ESP-IDF v6.1.1`、`esptool v5.7.0`、`openocd-esp32 v0.12.0-esp32-20260831`、`riscv32-esp-elf-gdb 17.1`）全部原生支持 `esp32s31`；扩展 `v2.3.0` 动态解析 IDF 目标列表并自动映射 `riscv32-esp-elf-*`。
+  - 本地 `.vscode/`（被 `.gitignore` 忽略，当前仅有 3 行 `settings.json`）存在 4 处待补齐问题：
+    1. [.vscode/settings.json](./.vscode/settings.json) 的 `"idf.currentSetup"` 使用正斜杠（`D:/.../v6.1.1/esp-idf`），与 `C:\Espressif\tools\eim_idf.json` 中的反斜杠路径在扩展 `v2.3.0` 严格全等比较（`e.idfPath === t`）下不匹配，会导致 UI 编译/烧录报 `No ESP-IDF setup is selected`。
+    2. 未配置 `"idf.flashType"`（如 `"UART"`）与 `"idf.port"`（如 `"detect"`），点 UI 烧录会被 `Flash blocked` 弹窗拦截。
+    3. 缺少 `.vscode/launch.json`（无 `gdbtarget` 硬件调试与 `sim_pc` MinGW GDB 配置）；且扩展 `v2.3.0` 内置板级列表未收录 `esp32s31`（默认回落 `target/esp32.cfg`），需手动在 `.vscode/settings.json` 指定 `"idf.openOcdConfigs": ["board/esp32s31-builtin.cfg"]`。
+    4. 缺少 `.vscode/c_cpp_properties.json`（关联 `build/compile_commands.json`）与 `.vscode/tasks.json`；未在工作区关闭 `ms-vscode.cmake-tools` 的 `cmake.configureOnOpen`（有污染 `build/` 风险）；用户级 `Code/User/settings.json` 仍残留旧版 `esp-idf-v5.4` 路径。
+  - **附加说明**：`esp-idf` MCP Server 当前默认项目目录仍指向旧路径 `StickerTV_S3` 且本次调用 3 min 超时；直接加载 EIM 生成的 `C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1` 运行 `idf.py build` 正常通过。
+- **无板卡前置全量验证结果（9/9 PASS）**：
+  - `idf.py build`（ESP-IDF v6.1.1 / `esp32s31`）：PASS（`App version: 258e8ae`；`bootloader.bin` `0x5520` B 余 11%；`StickerTV-S31.bin` `0x161fc0` B，App 分区余 65%）。
+  - `python tools/pre_check.py --check-size` 与 `--self-test`：PASS（40 文件 0 违规；DIRAM `251,736 B` / free `252,008 B` / delta `+0 B`；Total image `1,449,502 B` / delta `+0 B`；6/6 自测全过）。
+  - `python tools/hil_smoke.py --dry-run`：PASS（4/4 组合成验收用例全过）。
+  - `build/flasher_args.json` 校验：PASS（`chip=esp32s31`, `16MB`, `dio`, `80m`，`0x2000`/`0x8000`/`0xf000`/`0x20000` 分区产物齐全）。
+  - OpenOCD S31 脚本语法离线校验（`openocd -f board/esp32s31-builtin.cfg -c "echo CONFIG_OK; shutdown"`）：PASS（`v0.12.0-esp32-20260831` 正常加载 `esp_usb_jtag`、`esp32s31.hp.cpu0/1` 及 `stub_bins/esp32s31`）。
+  - RISC-V GDB 离线符号与 `build/gdbinit/*` 校验：PASS（`esp-gdb 17.1` 解析 `app_main @ 0x40019632`，自动加载 `esp32s31_rev0_rom.elf`、`bootloader.elf` 与 `freertos_gdb`）。
+  - `sim_pc` 构建与无头冒烟（`cmake --build sim_pc/build` + `--headless-frames 10 --dump-bmp sim_pc/build/smoke_verify.bmp`）：PASS（生成 `82,042 B` BMP，12px/16px STVF 字库与 `home_clock` 正常）。
+  - 机载 Web 嵌入资源：`components/lan_portal` 嵌入 `index.html.gz`（`36,868 B`）就绪。
+- **后续计划（Next）**：按需补齐本地 `.vscode/{settings.json,launch.json,c_cpp_properties.json,tasks.json}`；接上 CoreBoard-1 后按 [STEP.md](./STEP.md) 执行 `Phase-0.2` 真机首刷与 `hil_smoke.py` 验收。
+
+---
 
 ### `[2026-12-03] 文档体系收敛（SSOT）与 DEVLOG 建立`
 

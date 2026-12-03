@@ -26,7 +26,7 @@
 
 ## 4. 停止条件与 Go / No-Go 验收清单
 
-- [ ] `python tools/pre_check.py --check-size` 通过（0 静态违规，DIRAM / Flash 在阈值内）。
+- [x] `python tools/pre_check.py --check-size` 通过（0 静态违规，DIRAM / Flash 在阈值内；2026-12-03 已完成无板卡前置全量验证 9/9 PASS，含 `idf.py build`、`hil_smoke.py --dry-run`、OpenOCD/GDB 离线校验及 `sim_pc` 无头冒烟，详见 [DEVLOG.md](./DEVLOG.md)）。
 - [ ] 连续静置运行期间零 `KEY_EVENT` / `JOY_EVENT` 幽灵按键、零 Watchdog / Panic / 异常复位；开机日志正常输出 `Firmware` 与 `ResetReason`。
 - [ ] `tools/hil_smoke.py` 全部检查 PASS，含 `[HTTP_E2E] ALL 7 CHECKS PASSED!`。
 - [ ] 实测 `free_sram`、`min_free_sram` 满足 `>= 64 KB` 内部保留水位并记录下表。
@@ -40,5 +40,7 @@
 | 空闲 `free_sram` / `min_free_sram` | 待测 | `hil_smoke.py` / `dev_cli mem` |
 | Web 开启时 `min_free_sram` | 待测 | `web selftest` 后 `mem` |
 | 完整串口日志路径 | `build/hil_phase0.log` | `--log-file` 留档 |
+
+> **VS Code UI 上板前提示**：使用 `espressif.esp-idf-extension@2.3.0` UI 按钮进行编译/烧录/调试前，请先确保本地 `.vscode/` 已补齐 `idf.currentSetup`（反斜杠路径以匹配 `eim_idf.json`）、`idf.flashType`（`"UART"`）、`idf.openOcdConfigs`（`["board/esp32s31-builtin.cfg"]`）以及包含 `gdbtarget` 的 `launch.json`。
 
 > **轮转说明**：本步全部勾选并通过后，先同步更新 [DEVLOG.md](./DEVLOG.md)（记入实测数据与结论）与 [PLAN.md](./PLAN.md)（勾选 Phase 0.2 验收项），再打 Git checkpoint commit，随后覆写本文件进入下一子步：`Phase-1.1: bsp_audio 接口与 bsp_es8311.c 防爆音驱动`。
