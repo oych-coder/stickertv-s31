@@ -20,7 +20,7 @@ StickerTV_S31/
 │   ├── sticker_core/       # NVS 解锁进度 + TF 卡 JSON/资产索引 + 无卡兜底
 │   ├── apps/               # 纯离线互动插件（时钟/蓝牙歌词屏/贴纸册/抓错/盲盒/积木/番茄钟/故事机）
 │   └── lan_portal/         # 按需 Wi-Fi STA/SoftAP + mDNS + 静态 Web 托管 + 本地 OTA
-├── tools/                  # 离线打包脚本与自动化真机串口验收脚本（hil_smoke.py）
+├── tools/                  # 离线打包脚本、静态体检门禁（pre_check.py）与真机串口验收脚本（hil_smoke.py）
 ├── web_portal/             # 独立前端工程（Vite + Vue3 + Tailwind -> index.html.gz）
 └── sim_pc/                 # PC 端 SDL2 模拟器（零侵入直编 ui_engine + sticker_core + apps）
 ```
@@ -94,8 +94,9 @@ StickerTV_S31/
 
 - **MCP 事实优先**：查 ESP32-S31 / ESP-IDF v6.1.1 API、芯片外设限制或版本迁移差异时，优先调用 `espressif-docs` MCP 核验官方实时文档；编译、设置目标、清理与烧录优先调用 `esp-idf` MCP（EIM 配置见 [eim_config.toml](./eim_config.toml)）。
 - **规范驱动与最小上下文（Spec-Driven + Token 控制）**：总路线图见 [stickertv_s31_dev_plan.md](./stickertv_s31_dev_plan.md)，当前单步任务统一以根目录 [STEP.md](./STEP.md) 为执行契约（锁定本步目标、允许修改的文件白名单、禁止边界、验收命令与停止条件）；优先阅读 `STEP.md` 与对应 `.agents/skills/*/SKILL.md`，避免无边界全仓扫描。
-- **证据驱动调试（Evidence-Driven Debugging）**：排查软硬件异常禁止凭猜测反复改码；必须先采集客观证据（`dev_cli` 的 `status` / `mem` / `tasks`、完整串口日志或 Backtrace、`python tools/hil_smoke.py` 报告，或 `sim_pc` 无头截图），形成可验证假设后再做最小修改，并复跑同一验证命令确认闭环。
-- **小步 Git Checkpoint**：每完成一个 `STEP.md` 并通过对应验证（固件编译 / `sim_pc` 冒烟 / 真机 `hil_smoke.py`）后打一个小粒度语义化提交（`feat(...)` / `fix(...)` / `refactor(...)` / `chore(...)`），跨模块改动使用特性分支（`feat/`、`fix/`、`refactor/`）。
+- **构建前体检与体积门禁**：每次修改固件代码或提交前，运行 `python tools/pre_check.py --check-size`，自动拦截 S31 引脚禁区、废弃旧 API、NVS 键名超 15 字符、64B Cache 对齐缺失，以及内部 DIRAM / Flash 体积相对 [size_baseline.json](./tools/size_baseline.json) 的异常膨胀。
+- **证据驱动三级排错（L1 → L2 → L3）**：排查软硬件异常禁止凭猜测反复改码；按 [stickertv-debug-triage](./.agents/skills/stickertv-debug-triage/SKILL.md) 采集客观证据（L1：`dev_cli` 的 `status`/`mem`/`tasks`、开机 `ResetReason`、`hil_smoke.py` 或 `sim_pc` 截图；L2：Flash CoreDump `idf.py coredump-info` 与 USB-JTAG 无复位 OpenOCD/GDB；L3：`riscv32-esp-elf-addr2line` / `objdump`），形成可验证假设后做最小修改并复跑验收。
+- **小步 Git Checkpoint 与防发散回滚**：每完成一个 `STEP.md` 并通过对应验证（`pre_check.py --check-size` + 固件编译 / `sim_pc` 冒烟 / 真机 `hil_smoke.py`）后打一个小粒度语义化提交（`feat(...)` / `fix(...)` / `refactor(...)` / `chore(...)`），跨模块改动使用特性分支（`feat/`、`fix/`、`refactor/`）。同一复杂 Bug 连续 2~3 轮修改仍不收敛时，立即回退至上一个稳定 Git checkpoint 补充证据再出发，禁止在失控补丁上继续堆叠。
 
 ---
 

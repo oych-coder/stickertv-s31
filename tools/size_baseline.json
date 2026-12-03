@@ -1,0 +1,10 @@
+{
+  "total_size": 1449502,
+  "flash_used": 1244566,
+  "diram_used": 251736,
+  "diram_free": 252008,
+  "diram_total": 503744,
+  "max_diram_delta_bytes": 16384,
+  "max_flash_delta_bytes": 65536,
+  "updated_at": "2026-12-03T22:58:33"
+}

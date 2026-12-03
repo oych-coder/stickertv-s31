@@ -3,10 +3,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "esp_app_desc.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_psram.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 
 #include "bsp_board.h"
@@ -316,14 +318,41 @@ static void ui_task(void *arg)
     }
 }
 
+static const char *reset_reason_str(esp_reset_reason_t r)
+{
+    switch (r) {
+    case ESP_RST_POWERON:    return "POWERON";
+    case ESP_RST_EXT:        return "EXT_PIN";
+    case ESP_RST_SW:         return "SW_RESET";
+    case ESP_RST_PANIC:      return "PANIC";
+    case ESP_RST_INT_WDT:    return "INT_WDT";
+    case ESP_RST_TASK_WDT:   return "TASK_WDT";
+    case ESP_RST_WDT:        return "OTHER_WDT";
+    case ESP_RST_DEEPSLEEP:  return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT:   return "BROWNOUT";
+    case ESP_RST_SDIO:       return "SDIO";
+    case ESP_RST_USB:        return "USB";
+    case ESP_RST_JTAG:       return "JTAG";
+    case ESP_RST_EFUSE:      return "EFUSE";
+    case ESP_RST_PWR_GLITCH: return "PWR_GLITCH";
+    case ESP_RST_CPU_LOCKUP: return "CPU_LOCKUP";
+    default:                 return "UNKNOWN";
+    }
+}
+
 void app_main(void)
 {
     uint32_t flash_bytes = 0;
     esp_flash_get_size(NULL, &flash_bytes);
     size_t psram_bytes = esp_psram_is_initialized() ? esp_psram_get_size() : 0;
+    const esp_app_desc_t *app = esp_app_get_description();
+    esp_reset_reason_t rst = esp_reset_reason();
 
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "StickerTV-S31 Booting | Target: %s", bsp_board_target_name());
+    ESP_LOGI(TAG, "Firmware: %s (%s %s) | IDF: %s",
+             app->version, app->date, app->time, app->idf_ver);
+    ESP_LOGI(TAG, "ResetReason: %s (%d)", reset_reason_str(rst), (int)rst);
     ESP_LOGI(TAG, "Flash: %lu MB | PSRAM: %u MB",
              (unsigned long)(flash_bytes / (1024U * 1024U)),
              (unsigned)(psram_bytes / (1024U * 1024U)));

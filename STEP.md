@@ -17,7 +17,7 @@
 
 ## 3. 执行与验证命令
 
-1. **编译与烧录**：通过 `esp-idf` MCP 构建并烧录至 CoreBoard-1（确认 `build/StickerTV-S31.bin` 最新）。
+1. **静态体检与编译烧录**：通过 `esp-idf` MCP 构建，运行 `python tools/pre_check.py --check-size` 全部 PASS 后烧录至 CoreBoard-1（核对开机首行 `Firmware` 与 `ResetReason`）。
 2. **自动化串口冒烟**（替换 `<COMx>`；长稳压测改用 `--idle-secs 1800`）：
    ```powershell
    python tools/hil_smoke.py --port <COMx> --idle-secs 30 --web-selftest --log-file build/hil_phase0.log --json-report build/hil_phase0.json
@@ -26,7 +26,8 @@
 
 ## 4. 停止条件与 Go / No-Go 验收清单
 
-- [ ] 连续静置运行期间零 `KEY_EVENT` / `JOY_EVENT` 幽灵按键、零 Watchdog / Panic / 异常复位。
+- [ ] `python tools/pre_check.py --check-size` 通过（0 静态违规，DIRAM / Flash 在阈值内）。
+- [ ] 连续静置运行期间零 `KEY_EVENT` / `JOY_EVENT` 幽灵按键、零 Watchdog / Panic / 异常复位；开机日志正常输出 `Firmware` 与 `ResetReason`。
 - [ ] `tools/hil_smoke.py` 全部检查 PASS，含 `[HTTP_E2E] ALL 7 CHECKS PASSED!`。
 - [ ] 实测 `free_sram`、`min_free_sram` 满足 `>= 64 KB` 内部保留水位并记录下表。
 - [ ] 物理 BOOT 键 + `GPIO60` RGB LED + 手机 Web OTA 实测通过；遇到硬阻塞立即停止改码并先保留完整串口日志。
