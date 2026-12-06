@@ -94,7 +94,7 @@ StickerTV_S31/
 
 ## 6. AI Agent 协作与证据驱动调试规范（对齐乐鑫官方工作流）
 
-- **MCP 事实优先**：查 ESP32-S31 / ESP-IDF v6.1.1 API、芯片外设限制或版本迁移差异时，优先调用 `espressif-docs` MCP 核验官方实时文档；编译、设置目标、清理与烧录优先调用 `esp-idf` MCP（EIM 配置见 [eim_config.toml](./eim_config.toml)）。
+- **MCP 事实优先**：查 ESP32-S31 / ESP-IDF v6.1.1 API、芯片外设限制或版本迁移差异时，优先调用 `espressif-docs` MCP 核验官方实时文档；编译、设置目标、清理与烧录优先调用 `esp-idf` MCP（EIM 配置见 [eim_config.toml](./eim_config.toml)）。本机 MCP 只编辑 [.agents/mcp_config.json](./.agents/mcp_config.json)（绝对路径与密钥，已 gitignore）；[.cursor/mcp.json](./.cursor/mcp.json) 与 [.agents/plugins/stickertv-mcp/mcp_config.json](./.agents/plugins/stickertv-mcp/mcp_config.json) 是它的硬链接，分别给 Cursor 与 Antigravity 读。规则只维护本文件，技能只维护 `.agents/skills/`。
 - **规范驱动与最小上下文（Spec-Driven + Token 控制）**：总路线图见 [PLAN.md](./PLAN.md)，当前单步任务统一以根目录 [STEP.md](./STEP.md) 为执行契约（锁定本步目标、允许修改的文件白名单、禁止边界、验收命令与停止条件）；优先阅读 `STEP.md` 与对应 `.agents/skills/*/SKILL.md`，避免无边界全仓扫描。
 - **构建前体检、体积门禁与无硬件 SIL 门禁**：每次修改固件代码或提交前，运行 `python tools/pre_check.py --check-size`，自动拦截 S31 引脚禁区、废弃旧 API、NVS 键名超 15 字符、64B Cache 对齐缺失，以及内部 DIRAM / Flash 体积相对 [size_baseline.json](./tools/size_baseline.json) 的异常膨胀；随后运行 `python tools/hil_smoke.py --emu` 完成零硬件 SIL 回归门禁。
 - **证据驱动三级排错（L1 → L2 → L3）**：排查软硬件异常禁止凭猜测反复改码；按 [stickertv-debug-triage](./.agents/skills/stickertv-debug-triage/SKILL.md) 采集客观证据（L1：`dev_cli` 的 `status`/`mem`/`tasks`、开机 `ResetReason`、`hil_smoke.py` 或 `sim_pc` 截图；L2：Flash CoreDump `idf.py coredump-info` 与 USB-JTAG 无复位 OpenOCD/GDB；L3：`riscv32-esp-elf-addr2line` / `objdump`），形成可验证假设后做最小修改并复跑验收。

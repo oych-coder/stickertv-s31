@@ -29,7 +29,7 @@
 | **S31 基础外设驱动** | 已落地 | ADC1 `0 dB` + `adc_cali_create_scheme_line_fitting()` + `adc_cali_chan_raw_to_voltage()`、4-bit SDMMC Slot 0（`GPIO20~25`）、ST7735S `esp_lcd` SPI DMA、64B 对齐 `2×40 KB` Ping-Pong 双缓冲 |
 | **资源与机载 Web** | 已成型 | `sticker_core`（NVS 进度 + TF 卡 JSON/资产索引 + 内置兜底资源）、`lan_portal`（14 个 REST API + 流式 OTA）与 `web_portal`（`index.html.gz` 约 36 KB）均已就位 |
 | **Phase 0.1 裸板交互** | 已落地 | 默认关闭 CoreBoard 悬空 `GPIO43` ADKEY/摇杆采样；已接通 BOOT 键（`GPIO61`）、`GPIO60` RGB LED、`main/dev_cli.c`、内部 SRAM 最低水位监控及开机 `Firmware`/`ResetReason` 打印 |
-| **AI 门禁与排错基建** | 已落地 | `tools/pre_check.py`（S31 静态红线 + `size_baseline.json` 体积门禁）、`tools/hil_smoke.py`（串口自动化冒烟）、Flash CoreDump + `TASK_WDT_PANIC`、三级排错技能 `stickertv-debug-triage`，以及 `DEVLOG.md` / `STEP.md` 上下文契约 |
+| **AI 门禁与排错基建** | 已落地 | `tools/pre_check.py`（S31 静态红线 + `size_baseline.json` 体积门禁）、`tools/hil_smoke.py`（串口自动化冒烟）、Flash CoreDump + `TASK_WDT_PANIC`、三级排错技能 `stickertv-debug-triage`，以及 `DEVLOG.md` / `STEP.md` 上下文契约。规则只在 `AGENTS.md`，技能只在 `.agents/skills/`；MCP 只编辑 `.agents/mcp_config.json`（硬链接到 Cursor 与 Antigravity） |
 
 ### 2.2 当前缺口与已知隐患
 

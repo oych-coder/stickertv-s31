@@ -20,6 +20,16 @@
 
 ## 历史变更与架构决策记录（倒序）
 
+### `[2026-12-06] Cursor 与 Antigravity 共用同一套规则、技能与 MCP`
+
+- **背景（Why）**：同一工程会在 Grok（Cursor）与 Gemini（Antigravity）之间切换。若把规则、技能或 MCP 各抄一份，后改的一边会对不上。
+- **核心变更（What）**：
+  - 规则继续只维护根目录 [AGENTS.md](./AGENTS.md)，技能继续只维护 `.agents/skills/`。两边都会直接发现这两处，没有复制到 `.cursor/rules` 或 `.cursor/skills`。
+  - 本机 MCP 收成一份 [.agents/mcp_config.json](./.agents/mcp_config.json)（`espressif-docs`、`esp-idf`、`wokwi`、`easyeda-pro`，含本机绝对路径与密钥，已加入 `.gitignore`）。`.cursor/mcp.json` 与 `.agents/plugins/stickertv-mcp/mcp_config.json` 是指向它的硬链接。Antigravity 通过工作区插件 `stickertv-mcp` 加载。
+  - 用户级 `~/.gemini/config/mcp_config.json` 已清空，避免全局再启动一套、也避免其他工程误用本仓库的 `esp-idf` 路径。
+- **架构取舍与否决项**：否决把 `AGENTS.md` 拆进 `.cursor/rules`，也否决把技能再复制到 `.cursor/skills`。否决把带密钥的 MCP 提交进 Git。
+- **实测指标**：`fsutil hardlink list` 确认上述三个路径为同一文件；服务器名为 `espressif-docs`、`esp-idf`、`wokwi`、`easyeda-pro`。Cursor 需在 MCP 设置里重载后才会连上。
+
 ### `[2026-12-04] 落地 WSL2 (E:\WSL\Ubuntu) + 原生 esp-emu v1.3.0 并打通跨边界 GDB`
 
 - **背景（Why）**：在评估 WSL / Docker / Cargo 安装方案后（`C:` 仅余空间有限、`E:` 余 280+ GB、Windows 侧已配齐 `ESP-IDF v6.1.1`），按“方案 1”在 `E:\WSL\Ubuntu` 部署 WSL2 `Ubuntu-24.04` 与原生 Linux `esp-emu` v1.3.0，解锁比 WASM 快 2~5× 的执行速度及 `--gdb` / `--i2s-wav` / `--trace` 能力。

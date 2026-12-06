@@ -24,3 +24,8 @@ web_portal/dist/
 .cache/
 .DS_Store
 Thumbs.db
+
+# Machine-local MCP: one file, three hard-linked paths (toolchain paths + tokens)
+.agents/mcp_config.json
+.cursor/mcp.json
+.agents/plugins/stickertv-mcp/mcp_config.json
